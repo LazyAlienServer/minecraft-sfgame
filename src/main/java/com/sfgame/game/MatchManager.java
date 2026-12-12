@@ -7,6 +7,12 @@ import com.sfgame.classsystem.LoadoutService;
 import com.sfgame.config.SFGameServerConfigPaths;
 import com.sfgame.data.ArenaPosition;
 import com.sfgame.data.ArenaMap;
+import com.sfgame.data.BoxCaptureRegion;
+import com.sfgame.data.BreakthroughSectorDefinition;
+import com.sfgame.data.CaptureRegion;
+import com.sfgame.data.CtfForwardFlagDefinition;
+import com.sfgame.data.CtfHomeFlagDefinition;
+import com.sfgame.data.SquareCaptureRegion;
 import com.sfgame.data.BreakthroughVariant;
 import com.sfgame.data.CtfVariant;
 import com.sfgame.data.MatchRules;
@@ -19,7 +25,10 @@ import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerBossEvent;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -514,7 +523,7 @@ public final class MatchManager {
         if (server == null) return List.of("Server is not running");
         SFGameSavedData data = data();
         boolean devMode = data.devMode();
-        if (!data.isArenaConfigured()) errors.add("Lobby and spawn points for the selected map must be set");
+        if (!data.isArenaConfigured()) errors.add("Lobby and spawn points or regions for the selected map must be set");
         if (!teams.bindingsValid(server, data)) errors.add("All four SFGame sides must bind different existing vanilla teams");
         boolean captainMode = GameModeRegistry.BREAKTHROUGH.equals(data.selectedMode())
                 && rules().breakthroughVariant() == BreakthroughVariant.CAPTAIN;
@@ -541,7 +550,7 @@ public final class MatchManager {
 
         if (enabledTeams.size() < (devMode ? 1 : 2)) {
             errors.add(devMode ? "The selected map needs at least one enabled team"
-                    : "The selected map needs spawn points for at least two teams");
+                    : "The selected map needs spawn points or regions for at least two teams");
         }
         int total = 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -1131,7 +1140,87 @@ public final class MatchManager {
                 state.awaitingRespawnSelection(), respawnOptions,
                 ctfVariant, ctfRestriction, economy, economy ? state.currency(data().selectedMode()) : 0,
                 data().devMode(),
-                ctfFlags, shopItems, List.copyOf(supplyItems));
+                ctfFlags, shopItems, List.copyOf(supplyItems), devRegions(data()));
+    }
+
+    /** Dev-mode overlay boxes: configured spawns, spawn regions and capture regions. */
+    private List<MatchSnapshot.DevRegion> devRegions(SFGameSavedData data) {
+        if (!data.devMode() || server == null) return List.of();
+        ArenaMap map = data.activeMap();
+        if (map == null) return List.of();
+        List<MatchSnapshot.DevRegion> regions = new ArrayList<>();
+        for (TeamSide team : TeamSide.PLAYABLE) {
+            int color = teamColor(team);
+            map.spawns(team).forEach(spawn -> addDevBox(regions, spawn, color, 0x80));
+            map.spawnRegions(team).forEach(region -> addDevRegion(regions, region, color, 0x30));
+        }
+        String modeId = data.selectedMode();
+        if (GameModeRegistry.DOMINATION.equals(modeId)) {
+            map.domination().points().forEach(point -> addDevRegion(regions, point.region(), 0xFFFFFF, 0x30));
+        } else if (GameModeRegistry.BREAKTHROUGH.equals(modeId)) {
+            for (BreakthroughSectorDefinition sector : map.breakthrough().sectors()) {
+                sector.points().forEach(point -> addDevRegion(regions, point.region(), 0xFFFFFF, 0x30));
+            }
+        } else if (GameModeRegistry.CAPTURE_THE_FLAG.equals(modeId)) {
+            for (CtfHomeFlagDefinition home : map.captureTheFlag().homes()) {
+                int color = teamColor(home.team());
+                if (home.captureRegion() != null) addDevRegion(regions, home.captureRegion(), color, 0x30);
+                if (home.flagPosition() != null) addDevBox(regions, home.flagPosition(), color, 0x80);
+                if (home.depotPosition() != null) addDevBox(regions, home.depotPosition(), color, 0x80);
+            }
+            for (CtfForwardFlagDefinition flag : map.captureTheFlag().forwardFlags()) {
+                addDevRegion(regions, flag.region(), teamColor(flag.owner()), 0x30);
+            }
+        }
+        return List.copyOf(regions);
+    }
+
+    private static int teamColor(TeamSide side) {
+        Integer color = side.color().getColor();
+        return color == null ? 0xFFFFFF : color & 0xFFFFFF;
+    }
+
+    private static void addDevBox(List<MatchSnapshot.DevRegion> out, ArenaPosition position, int rgb, int alpha) {
+        double half = 0.4;
+        out.add(new MatchSnapshot.DevRegion(position.x() - half, position.y(), position.z() - half,
+                position.x() + half, position.y() + 1.8, position.z() + half, argb(alpha, rgb)));
+    }
+
+    private void addDevRegion(List<MatchSnapshot.DevRegion> out, CaptureRegion region, int rgb, int alpha) {
+        double minX;
+        double maxX;
+        double minZ;
+        double maxZ;
+        if (region instanceof BoxCaptureRegion box) {
+            minX = box.minX();
+            maxX = box.maxX() + 1.0;
+            minZ = box.minZ();
+            maxZ = box.maxZ() + 1.0;
+        } else if (region instanceof SquareCaptureRegion square) {
+            minX = square.centerX() - square.radius();
+            maxX = square.centerX() + square.radius() + 1.0;
+            minZ = square.centerZ() - square.radius();
+            maxZ = square.centerZ() + square.radius() + 1.0;
+        } else {
+            return;
+        }
+        int minY;
+        int maxY;
+        if (region.minY() != null) {
+            minY = region.minY();
+            maxY = region.maxY() + 1;
+        } else {
+            ServerLevel level = SpawnRegionResolver.level(server, region.dimension());
+            if (level == null) return;
+            minY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    Mth.floor((minX + maxX) / 2.0), Mth.floor((minZ + maxZ) / 2.0));
+            maxY = minY + 4;
+        }
+        out.add(new MatchSnapshot.DevRegion(minX, minY, minZ, maxX, maxY, maxZ, argb(alpha, rgb)));
+    }
+
+    private static int argb(int alpha, int rgb) {
+        return ((alpha & 0xFF) << 24) | (rgb & 0xFFFFFF);
     }
 
     public PlayerMatchState state(ServerPlayer player) {
@@ -1883,8 +1972,13 @@ public final class MatchManager {
         return runtimes.getOrDefault(data().selectedMode(), teamDeathmatchRuntime);
     }
     ArenaPosition runtimeSpawn(TeamSide side) {
-        return side == TeamSide.NONE || data().activeMap() == null ? null
-                : activeRuntime.spawnFor(side, data().activeMap());
+        ArenaMap map = data().activeMap();
+        if (side == TeamSide.NONE || map == null) return null;
+        // Breakthrough sectors own their attacker/defender spawns; regions are a
+        // fallback there and take precedence everywhere else.
+        ArenaPosition regionSpawn = GameModeRegistry.BREAKTHROUGH.equals(data().selectedMode())
+                ? null : SpawnRegionResolver.random(server, map.randomSpawnRegion(side));
+        return regionSpawn != null ? regionSpawn : activeRuntime.spawnFor(side, map);
     }
 
     private void startRespawnTimer(UUID playerId, int seconds) {

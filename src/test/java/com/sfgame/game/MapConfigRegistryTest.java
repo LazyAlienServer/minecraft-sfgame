@@ -94,6 +94,29 @@ final class MapConfigRegistryTest {
     }
 
     @Test
+    void roundTripsSpawnRegionsInsideMapJson() {
+        SFGameSavedData source = new SFGameSavedData();
+        com.sfgame.data.ArenaPosition spawn = new com.sfgame.data.ArenaPosition(
+                "minecraft:overworld", 0, 64, 0, 0, 0);
+        source.lobby(spawn);
+        source.addSpawn(TeamSide.RED, spawn);
+        source.addSpawnRegion(TeamSide.BLUE, new com.sfgame.data.BoxCaptureRegion(
+                "minecraft:overworld", 10, 19, 10, 19, null, null));
+
+        MapConfigRegistry registry = new MapConfigRegistry();
+        registry.useConfigRoot(directory);
+        assertTrue(registry.reload(source).isEmpty());
+
+        SFGameSavedData restored = new SFGameSavedData();
+        MapConfigRegistry second = new MapConfigRegistry();
+        second.useConfigRoot(directory);
+        assertTrue(second.reload(restored).isEmpty());
+        assertEquals(1, restored.spawnRegions(TeamSide.BLUE).size());
+        assertEquals(10.0, restored.spawnRegions(TeamSide.BLUE).get(0).minX());
+        assertTrue(restored.enabledTeams().contains(TeamSide.BLUE));
+    }
+
+    @Test
     void keepsRulesAndLongClassProfilesBesideMapJson() throws Exception {
         SFGameSavedData data = new SFGameSavedData();
         MapConfigRegistry maps = new MapConfigRegistry();

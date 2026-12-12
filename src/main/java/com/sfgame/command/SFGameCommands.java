@@ -148,35 +148,7 @@ public final class SFGameCommands {
                         .executes(c -> universalPosition(c, true)))
                 .then(Commands.literal("pos2").requires(s -> s.hasPermission(2))
                         .executes(c -> universalPosition(c, false)))
-                .then(Commands.literal("spawn").requires(s -> s.hasPermission(2))
-                        .then(Commands.literal("setdefault")
-                                .then(Commands.literal("lobby").executes(SFGameCommands::setDefaultLobby)))
-                        .then(Commands.literal("set")
-                                .then(Commands.literal("lobby").executes(c -> setPosition(c, "lobby")))
-                                .then(Commands.literal("red").executes(c -> setPosition(c, "red")))
-                                .then(Commands.literal("blue").executes(c -> setPosition(c, "blue")))
-                                .then(Commands.literal("yellow").executes(c -> setPosition(c, "yellow")))
-                                .then(Commands.literal("green").executes(c -> setPosition(c, "green"))))
-                        .then(Commands.literal("list")
-                                .then(Commands.literal("red").executes(c -> spawnList(c, TeamSide.RED)))
-                                .then(Commands.literal("blue").executes(c -> spawnList(c, TeamSide.BLUE)))
-                                .then(Commands.literal("yellow").executes(c -> spawnList(c, TeamSide.YELLOW)))
-                                .then(Commands.literal("green").executes(c -> spawnList(c, TeamSide.GREEN))))
-                        .then(Commands.literal("remove")
-                                .then(Commands.literal("red").then(Commands.argument("index", IntegerArgumentType.integer(1))
-                                        .executes(c -> spawnRemove(c, TeamSide.RED))))
-                                .then(Commands.literal("blue").then(Commands.argument("index", IntegerArgumentType.integer(1))
-                                        .executes(c -> spawnRemove(c, TeamSide.BLUE))))
-                                .then(Commands.literal("yellow").then(Commands.argument("index", IntegerArgumentType.integer(1))
-                                        .executes(c -> spawnRemove(c, TeamSide.YELLOW))))
-                                .then(Commands.literal("green").then(Commands.argument("index", IntegerArgumentType.integer(1))
-                                        .executes(c -> spawnRemove(c, TeamSide.GREEN)))))
-                        .then(Commands.literal("clear")
-                                .then(Commands.literal("lobby").executes(SFGameCommands::clearLobby))
-                                .then(Commands.literal("red").executes(c -> spawnClear(c, TeamSide.RED)))
-                                .then(Commands.literal("blue").executes(c -> spawnClear(c, TeamSide.BLUE)))
-                                .then(Commands.literal("yellow").executes(c -> spawnClear(c, TeamSide.YELLOW)))
-                                .then(Commands.literal("green").executes(c -> spawnClear(c, TeamSide.GREEN)))))
+                .then(spawnCommands().requires(s -> s.hasPermission(2)))
                 .then(Commands.literal("point").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("add")
                                 .then(Commands.literal("box").then(Commands.argument("point", StringArgumentType.word())
@@ -265,6 +237,49 @@ public final class SFGameCommands {
                 .then(supplyCommands().requires(source -> source.hasPermission(2)))
                 .then(sectorCommands())
                 .then(captainCommands()));
+    }
+
+    static LiteralArgumentBuilder<CommandSourceStack> spawnCommands() {
+        return Commands.literal("spawn")
+                .then(Commands.literal("setdefault")
+                        .then(Commands.literal("lobby").executes(SFGameCommands::setDefaultLobby)))
+                .then(Commands.literal("set")
+                        .then(Commands.literal("lobby").executes(c -> setPosition(c, "lobby")))
+                        .then(Commands.literal("red").executes(c -> setPosition(c, "red")))
+                        .then(Commands.literal("blue").executes(c -> setPosition(c, "blue")))
+                        .then(Commands.literal("yellow").executes(c -> setPosition(c, "yellow")))
+                        .then(Commands.literal("green").executes(c -> setPosition(c, "green"))))
+                .then(Commands.literal("list")
+                        .then(Commands.literal("red").executes(c -> spawnList(c, TeamSide.RED)))
+                        .then(Commands.literal("blue").executes(c -> spawnList(c, TeamSide.BLUE)))
+                        .then(Commands.literal("yellow").executes(c -> spawnList(c, TeamSide.YELLOW)))
+                        .then(Commands.literal("green").executes(c -> spawnList(c, TeamSide.GREEN))))
+                .then(Commands.literal("region")
+                        .then(Commands.literal("add").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionAdd)))
+                        .then(Commands.literal("list").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionList)))
+                        .then(Commands.literal("remove").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(SUPPLY_TEAM_SUGGESTIONS)
+                                .then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                        .executes(SFGameCommands::spawnRegionRemove))))
+                        .then(Commands.literal("clear").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionClear))))
+                .then(Commands.literal("remove")
+                        .then(Commands.literal("red").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                .executes(c -> spawnRemove(c, TeamSide.RED))))
+                        .then(Commands.literal("blue").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                .executes(c -> spawnRemove(c, TeamSide.BLUE))))
+                        .then(Commands.literal("yellow").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                .executes(c -> spawnRemove(c, TeamSide.YELLOW))))
+                        .then(Commands.literal("green").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                .executes(c -> spawnRemove(c, TeamSide.GREEN)))))
+                .then(Commands.literal("clear")
+                        .then(Commands.literal("lobby").executes(SFGameCommands::clearLobby))
+                        .then(Commands.literal("red").executes(c -> spawnClear(c, TeamSide.RED)))
+                        .then(Commands.literal("blue").executes(c -> spawnClear(c, TeamSide.BLUE)))
+                        .then(Commands.literal("yellow").executes(c -> spawnClear(c, TeamSide.YELLOW)))
+                        .then(Commands.literal("green").executes(c -> spawnClear(c, TeamSide.GREEN))));
     }
 
     static LiteralArgumentBuilder<CommandSourceStack> scoreCommands() {
@@ -1265,9 +1280,86 @@ public final class SFGameCommands {
     private static int spawnList(CommandContext<CommandSourceStack> context, TeamSide side) {
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
         List<ArenaPosition> positions = data.spawns(side);
-        send(context, side + " spawns for " + data.selectedMode() + "/" + data.selectedMap() + ": " + positions.size());
+        List<BoxCaptureRegion> regions = data.spawnRegions(side);
+        send(context, side + " spawns for " + data.selectedMode() + "/" + data.selectedMap() + ": "
+                + positions.size() + " point(s), " + regions.size() + " region(s)");
         for (int i = 0; i < positions.size(); i++) send(context, (i + 1) + ": " + positionText(positions.get(i)));
-        return positions.size();
+        for (int i = 0; i < regions.size(); i++) send(context, "region " + (i + 1) + ": " + regionText(regions.get(i)));
+        return positions.size() + regions.size();
+    }
+
+    private static int spawnRegionAdd(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawn regions during a match");
+        TeamSide side = TeamSide.fromId(StringArgumentType.getString(context, "team"));
+        if (side == TeamSide.NONE) return failure(context, "Unknown team");
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        if (data.activeMap() == null) return failure(context, "Select a map first");
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        ArenaPosition first = selectedRegionPosition(player, true);
+        ArenaPosition second = selectedRegionPosition(player, false);
+        if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
+        try {
+            data.addSpawnRegion(side, selectedBlockBox(first, second, null, null));
+        } catch (IllegalArgumentException exception) {
+            return failure(context, exception.getMessage());
+        }
+        dirty(context);
+        return success(context, "Added " + side.id() + " spawn region #" + data.spawnRegions(side).size()
+                + "; players spawn at a random surface block inside it");
+    }
+
+    private static int spawnRegionList(CommandContext<CommandSourceStack> context) {
+        TeamSide side = TeamSide.fromId(StringArgumentType.getString(context, "team"));
+        if (side == TeamSide.NONE) return failure(context, "Unknown team");
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        List<BoxCaptureRegion> regions = data.spawnRegions(side);
+        send(context, side.id() + " spawn regions for " + data.selectedMode() + "/" + data.selectedMap()
+                + ": " + regions.size());
+        for (int i = 0; i < regions.size(); i++) send(context, (i + 1) + ": " + regionText(regions.get(i)));
+        return regions.size();
+    }
+
+    private static int spawnRegionRemove(CommandContext<CommandSourceStack> context) {
+        if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawn regions during a match");
+        TeamSide side = TeamSide.fromId(StringArgumentType.getString(context, "team"));
+        if (side == TeamSide.NONE) return failure(context, "Unknown team");
+        int displayIndex = IntegerArgumentType.getInteger(context, "index");
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        if (!data.removeSpawnRegion(side, displayIndex - 1)) {
+            return failure(context, "Spawn region index does not exist: " + displayIndex);
+        }
+        dirty(context);
+        return success(context, "Removed " + side.id() + " spawn region #" + displayIndex);
+    }
+
+    private static int spawnRegionClear(CommandContext<CommandSourceStack> context) {
+        if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawn regions during a match");
+        TeamSide side = TeamSide.fromId(StringArgumentType.getString(context, "team"));
+        if (side == TeamSide.NONE) return failure(context, "Unknown team");
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        int removed = data.spawnRegions(side).size();
+        data.clearSpawnRegions(side);
+        dirty(context);
+        return success(context, "Cleared " + removed + " " + side.id() + " spawn region(s)");
+    }
+
+    /** Region tools reuse the selection pair that the current mode's pos1/pos2 writes. */
+    private static ArenaPosition selectedRegionPosition(ServerPlayer player, boolean first) {
+        boolean pointSelection = modeUsesPointSelection(player.server);
+        return pointSelection ? (first ? POINT_POS_1 : POINT_POS_2).get(player.getUUID())
+                : (first ? CTF_POS_1 : CTF_POS_2).get(player.getUUID());
+    }
+
+    private static boolean modeUsesPointSelection(net.minecraft.server.MinecraftServer server) {
+        String mode = SFGameSavedData.get(server).selectedMode();
+        return GameModeRegistry.DOMINATION.equals(mode) || GameModeRegistry.BREAKTHROUGH.equals(mode);
+    }
+
+    private static String regionText(BoxCaptureRegion region) {
+        return region.dimension() + " X " + net.minecraft.util.Mth.floor(region.minX()) + ".."
+                + net.minecraft.util.Mth.floor(region.maxX()) + ", Z " + net.minecraft.util.Mth.floor(region.minZ())
+                + ".." + net.minecraft.util.Mth.floor(region.maxZ());
     }
 
     private static int spawnRemove(CommandContext<CommandSourceStack> context, TeamSide side) {
@@ -1283,10 +1375,12 @@ public final class SFGameCommands {
     private static int spawnClear(CommandContext<CommandSourceStack> context, TeamSide side) {
         if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawns during a match");
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        int removed = data.spawns(side).size();
+        int points = data.spawns(side).size();
+        int regions = data.spawnRegions(side).size();
         data.clearSpawns(side);
-        MatchManager.get().arenaSelectionChanged();
-        return success(context, "Cleared " + removed + " " + side + " spawn(s)");
+        data.clearSpawnRegions(side);
+        dirty(context);
+        return success(context, "Cleared " + points + " " + side + " spawn point(s) and " + regions + " region(s)");
     }
 
     private static String positionText(ArenaPosition position) {

@@ -1,5 +1,6 @@
 package com.sfgame.data;
 
+import com.sfgame.game.TeamSide;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
 
@@ -361,5 +362,25 @@ final class SFGameSavedDataTest {
         config.addSector(second);
         assertEquals("a", config.sectors().get(0).points().get(0).id());
         assertEquals("a", config.sectors().get(1).points().get(0).id());
+    }
+
+    @Test
+    void spawnRegionsRoundTripAndEnableTeamsWithoutPoints() {
+        SFGameSavedData data = new SFGameSavedData();
+        data.addSpawnRegion(TeamSide.RED,
+                new BoxCaptureRegion("minecraft:overworld", 0, 9, 0, 9, null, null));
+        assertTrue(data.enabledTeams().contains(TeamSide.RED));
+        assertTrue(data.enabledTeams().contains(TeamSide.BLUE) == false);
+
+        CompoundTag saved = new CompoundTag();
+        data.save(saved);
+        SFGameSavedData restored = SFGameSavedData.load(saved);
+        assertEquals(1, restored.spawnRegions(TeamSide.RED).size());
+        BoxCaptureRegion region = restored.spawnRegions(TeamSide.RED).get(0);
+        assertEquals("minecraft:overworld", region.dimension());
+        assertEquals(0.0, region.minX());
+        assertEquals(9.0, region.maxZ());
+        assertTrue(restored.randomSpawnRegion(TeamSide.RED) != null);
+        assertTrue(restored.randomSpawnRegion(TeamSide.BLUE) == null);
     }
 }

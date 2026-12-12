@@ -209,7 +209,8 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
     public ArenaPosition spawnFor(TeamSide side, ArenaMap map) {
         if (side == TeamSide.NONE || map.breakthrough().sectors().isEmpty()) return null;
         BreakthroughSectorDefinition sector = currentSector(map);
-        return sector.randomSpawn(side == attacker);
+        ArenaPosition spawn = sector.randomSpawn(side == attacker);
+        return spawn != null ? spawn : SpawnRegionResolver.random(runtimeServer, map.randomSpawnRegion(side));
     }
 
     @Override

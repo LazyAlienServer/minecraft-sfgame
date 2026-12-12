@@ -39,7 +39,14 @@ Windows 构建命令：
 /sfgame spawn remove <red|blue|yellow|green> <序号>
 /sfgame spawn clear <red|blue|yellow|green>
 /sfgame spawn clear lobby
+
+/sfgame spawn region add <red|blue|yellow|green>
+/sfgame spawn region list <red|blue|yellow|green>
+/sfgame spawn region remove <red|blue|yellow|green> <序号>
+/sfgame spawn region clear <red|blue|yellow|green>
 ```
+
+出生区域使用与点位相同的 `/sfgame pos1`、`/sfgame pos2` 选择两个角方块；配置区域后，该阵营在部署和重生时会随机选择区域内的一列地表并落在该列的地面高度上。地图可同时保留固定出生点，此时出生区域优先；突破模式仍按 sector 的 attacker/defender 出生点部署，出生区域只作为其缺失时的回退。
 
 4. 使用 `/team join` 或 `/sfgame team set <玩家> <red|blue|random>` 分配队伍。
 5. 玩家按 `M`（或执行 `/sfgame menu`）选择职业并加入。菜单使用深色按钮；职业以配置文件 `icon` 指定物品的正方形卡片显示，职业过多时将鼠标放在卡片区域并滚动滚轮即可左右浏览。
@@ -203,7 +210,7 @@ tdm/default      指定模式的普通地图
 保存到 JSON 时统一规范为 `<模式ID>/<地图ID>`。因此同模式和跨模式继承使用同一套循环、缺失引用校验。跨模式规则只继承子模式也支持的同名规则；例如占点地图继承 TDM 时会继承 `maxPlayers`、`scoreLimit` 等通用规则，但不会导入目标模式不支持的专属规则。职业配置则完整继承 parent 职业池。
 
 管理员修改地图坐标、出生点、点位、旗帜或规则后，相应字段才写入当前地图的 `map.json`；修改职业时才在当前地图 `classes.json` 中增加覆盖字段。地图的读取和修改只使用当前地图文件夹、parent 链和最终的 `base/` 文件，不读取模式级 `rules/<mode>.json`、`classes/<mode>.json` 或 `defaults.json`。
-单人开发测试使用全局命令 `/sfgame dev`。每次执行会切换开启/关闭状态；状态写入当前世界，切换模式或地图后仍然保持。开启后允许只有一名参赛玩家开局，但地图、出生点、队伍绑定、职业/TACZ 资源和模式配置仍必须有效：
+单人开发测试使用全局命令 `/sfgame dev`。每次执行会切换开启/关闭状态；状态写入当前世界，切换模式或地图后仍然保持。开启后允许只有一名参赛玩家开局，但地图、出生点、队伍绑定、职业/TACZ 资源和模式配置仍必须有效。开启期间所有客户端会看到配置可视化：占点/突破点位、CTF 夺旗区域、出生点与出生区域分别用半透明彩色盒体标出（点位为白色，出生与旗帜按阵营着色），无需额外客户端模组开关：
 
 ```text
 /sfgame dev

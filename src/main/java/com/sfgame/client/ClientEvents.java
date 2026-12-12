@@ -5,6 +5,7 @@ import com.sfgame.SFGame;
 import net.minecraft.client.KeyMapping;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
@@ -45,6 +46,14 @@ public final class ClientEvents {
             while (OPEN_SQUAD.consumeClick()) {
                 ClientSquadState.openScreen();
             }
+        }
+
+        @SubscribeEvent
+        public static void renderDevRegions(RenderLevelStageEvent event) {
+            if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+            com.sfgame.network.MatchSnapshot snapshot = ClientMatchState.snapshot();
+            if (snapshot == null || snapshot.devRegions().isEmpty()) return;
+            DevRegionRenderer.render(event.getPoseStack(), event.getCamera().getPosition(), snapshot.devRegions());
         }
 
         @SubscribeEvent

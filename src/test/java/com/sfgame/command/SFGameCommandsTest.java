@@ -76,6 +76,18 @@ final class SFGameCommandsTest {
         assertParses(dispatcher, "supply clear red");
     }
     @Test
+    void spawnCommandsParseRegionAdministration() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SFGameCommands.spawnCommands());
+
+        assertParses(dispatcher, "spawn region add red");
+        assertParses(dispatcher, "spawn region list blue");
+        assertParses(dispatcher, "spawn region remove yellow 2");
+        assertParses(dispatcher, "spawn region clear green");
+        assertParses(dispatcher, "spawn set red");
+    }
+
+    @Test
     void eliteSupplyTeamArgumentSuggestsEveryPlayableSide() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         dispatcher.register(SFGameCommands.supplyCommands());

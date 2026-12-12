@@ -24,7 +24,7 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
                             List<RespawnOption> respawnOptions, String ctfVariant, String ctfCarrierRestriction,
                             boolean economyEnabled, int currency, boolean devMode,
                             List<CtfFlagView> ctfFlags, List<ShopView> shopItems,
-                            List<SupplyView> supplyItems) {
+                            List<SupplyView> supplyItems, List<DevRegion> devRegions) {
     public record ClassView(String id, String name, String description, String icon, String iconRender,
                             String iconTexture, String gunId, double health, double speed, int reserveAmmo) {
         void encode(FriendlyByteBuf buffer) {
@@ -68,6 +68,20 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         void encode(FriendlyByteBuf buffer) { buffer.writeUtf(id); buffer.writeUtf(name); buffer.writeUtf(icon); buffer.writeVarInt(price); }
         static ShopView decode(FriendlyByteBuf buffer) { return new ShopView(buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readVarInt()); }
     }
+    /** Axis-aligned debug box shown by the client while dev mode is enabled. */
+    public record DevRegion(double minX, double minY, double minZ,
+                            double maxX, double maxY, double maxZ, int color) {
+        void encode(FriendlyByteBuf buffer) {
+            buffer.writeDouble(minX); buffer.writeDouble(minY); buffer.writeDouble(minZ);
+            buffer.writeDouble(maxX); buffer.writeDouble(maxY); buffer.writeDouble(maxZ);
+            buffer.writeVarInt(color);
+        }
+        static DevRegion decode(FriendlyByteBuf buffer) {
+            return new DevRegion(buffer.readDouble(), buffer.readDouble(), buffer.readDouble(),
+                    buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readVarInt());
+        }
+    }
+
     public record SupplyView(String id, String type, String name, String icon, int quantity) {
         void encode(FriendlyByteBuf buffer) {
             buffer.writeUtf(id); buffer.writeUtf(type); buffer.writeUtf(name); buffer.writeUtf(icon);
@@ -118,6 +132,7 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         buffer.writeVarInt(ctfFlags.size()); ctfFlags.forEach(flag -> flag.encode(buffer));
         buffer.writeVarInt(shopItems.size()); shopItems.forEach(item -> item.encode(buffer));
         buffer.writeVarInt(supplyItems.size()); supplyItems.forEach(item -> item.encode(buffer));
+        buffer.writeVarInt(devRegions.size()); devRegions.forEach(region -> region.encode(buffer));
     }
 
     public static MatchSnapshot decode(FriendlyByteBuf buffer) {
@@ -157,6 +172,8 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         for (int i = 0; i < shopCount; i++) shopItems.add(ShopView.decode(buffer));
         int supplyCount = buffer.readVarInt(); List<SupplyView> supplyItems = new ArrayList<>(supplyCount);
         for (int i = 0; i < supplyCount; i++) supplyItems.add(SupplyView.decode(buffer));
+        int devCount = buffer.readVarInt(); List<DevRegion> devRegions = new ArrayList<>(devCount);
+        for (int i = 0; i < devCount; i++) devRegions.add(DevRegion.decode(buffer));
         return new MatchSnapshot(modeId, mapName, phase, side, redScore, blueScore, yellowScore, greenScore, scoreLimit, remaining,
                 showUnlimitedTime, redPlayers, bluePlayers, yellowPlayers, greenPlayers, current, pending,
                 participating, queued, classes, variant, attacker, defender, tickets, showUnlimitedTickets,
@@ -164,7 +181,7 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
                 isCaptain, currentCaptain, pendingCaptain, captainClasses, List.copyOf(candidates),
                 anchorCaptainId, anchorCaptainName, anchorElection, isAnchorCaptain, List.copyOf(anchorCandidates),
                 awaitingRespawn, List.copyOf(options), ctfVariant, ctfRestriction, economyEnabled, currency, devMode,
-                List.copyOf(ctfFlags), List.copyOf(shopItems), List.copyOf(supplyItems));
+                List.copyOf(ctfFlags), List.copyOf(shopItems), List.copyOf(supplyItems), List.copyOf(devRegions));
     }
 
     private static void writeNullable(FriendlyByteBuf buffer, String value) {

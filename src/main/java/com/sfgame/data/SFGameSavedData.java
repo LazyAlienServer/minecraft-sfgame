@@ -165,6 +165,19 @@ public final class SFGameSavedData extends SavedData {
                 ? activeMap().captureTheFlag().teams(activeMap().enabledTeams()) : activeMap().enabledTeams();
     }
     @Nullable public ArenaPosition randomSpawn(TeamSide side) { return activeMap() == null ? null : activeMap().randomSpawn(side); }
+    public java.util.List<BoxCaptureRegion> spawnRegions(TeamSide side) {
+        return activeMap() == null ? java.util.List.of() : activeMap().spawnRegions(side);
+    }
+    @Nullable public BoxCaptureRegion randomSpawnRegion(TeamSide side) {
+        return activeMap() == null ? null : activeMap().randomSpawnRegion(side);
+    }
+    public void addSpawnRegion(TeamSide side, BoxCaptureRegion region) { activeMapRequired().addSpawnRegion(side, region); setDirty(); }
+    public boolean removeSpawnRegion(TeamSide side, int index) {
+        boolean changed = activeMapRequired().removeSpawnRegion(side, index);
+        if (changed) setDirty();
+        return changed;
+    }
+    public void clearSpawnRegions(TeamSide side) { activeMapRequired().clearSpawnRegions(side); setDirty(); }
     public void lobby(ArenaPosition value) { activeMapRequired().lobby(value); setDirty(); }
     public void defaultLobby(ArenaPosition value) { defaultLobby = value; setDirty(); }
     public void clearLobby() { activeMapRequired().clearLobby(); setDirty(); }

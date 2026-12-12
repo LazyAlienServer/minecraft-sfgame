@@ -39,7 +39,8 @@ class MatchSnapshotTest {
                 null, null, true, 73, true, List.of(),
                 List.of(new MatchSnapshot.ShopView("medkit", "医疗包", "minecraft:golden_apple", 50)),
                 List.of(new MatchSnapshot.SupplyView(
-                        "elite_drop", "elite_class", "精英突击", "minecraft:iron_sword", 2)));
+                        "elite_drop", "elite_class", "精英突击", "minecraft:iron_sword", 2)),
+                List.of(new MatchSnapshot.DevRegion(1, 2, 3, 4, 5, 6, 0x30FF0000)));
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             expected.encode(buffer);
@@ -53,6 +54,9 @@ class MatchSnapshotTest {
             assertEquals(73, actual.currency());
             assertEquals("medkit", actual.shopItems().get(0).id());
             assertEquals(2, actual.supplyItems().get(0).quantity());
+            assertEquals(1, actual.devRegions().size());
+            assertEquals(0x30FF0000, actual.devRegions().get(0).color());
+            assertEquals(4.0, actual.devRegions().get(0).maxX());
         } finally {
             buffer.release();
         }
