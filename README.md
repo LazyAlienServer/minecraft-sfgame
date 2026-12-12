@@ -136,6 +136,7 @@ SFGame 新建默认队伍时会自动将红方设为原版 `red`、蓝方设为�
 | `scorePerPoint` | 1 | 1～1000 | 占点 | 每个已归属活动点每个周期产生的团队分数。 |
 | `syncHoldSeconds` | 45 | 1～3600 | 占点 `sync` | `sync` 点位保持归属达到该秒数后切换到下一个点；无人争夺时暂停累计。 |
 | `dominationStrategy` | async | async/sync | 占点 | 点位开放策略。`async` 同时开放全部点，`sync` 每局随机轮换一个开放点。下局规则。例：`/sfgame rule set dominationStrategy sync`。 |
+| `dominationBossBar` | time | score/time | 占点 | Bossbar 在点位 ID 后显示的值。`score` 显示 `scorePerPoint`，如 `A - 1000分`；`time` 显示 `captureTimeSeconds` 的 `mm:ss`，如 `A - 00:10`。例：`/sfgame rule set dominationBossBar score`。 |
 | `breakthroughVariant` | normal | normal/captain | 突破 | `normal` 为普通突破，`captain` 启用进攻方队长选举。下局规则。 |
 | `breakthroughLegs` | 0 | 0～1 | 突破 | 剩余轮换次数；`0` 表示只进行当前这一轮，`1` 表示当前轮结束后再轮换一次、双方各进攻一次。下局规则，不支持对局中热更改；当前局临时跳转使用 `/sfgame score leg`。 |
 | `breakthroughAttackRounds` | 1 | 0～100 | 突破 | 每个 sector 的剩余进攻回合储备。默认 `1` 表示总共两回合：当前回合加一回合储备；计分板初始显示 `1`。 |
@@ -270,7 +271,7 @@ tdm/default      指定模式的普通地图
 }
 ```
 
-SFGame 自有 ID（地图、模式、sector、点位、职业及职业配置继承 ID）可以字母或数字开头，支持单个字母和单个数字，例如 `a`、`1`、`a1`、`1a`。后续字符可使用字母、数字和下划线；输入的大写字母会统一按小写 ID 处理。枪械、物品和附件等 Minecraft/TACZ 资源 ID 仍遵循其原有的命名空间格式。
+SFGame 自有 ID（地图、模式、sector、点位、职业及职业配置继承 ID）可以字母或数字开头，支持单个字母和单个数字，例如 `a`、`1`、`a1`、`1a`。后续字符可使用字母、数字和下划线；输入的大写字母会统一按小写 ID 处理；模式、地图、点位、sector、职业及配置继承 ID 的查询均不区分大小写。枪械、物品和附件等 Minecraft/TACZ 资源 ID 仍遵循其原有的命名空间格式。
 
 ### 大厅、出生点和原版队伍参数
 
@@ -444,7 +445,7 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame point clear
 ```
 
-`async` 同时开放所有点；`sync` 每局随机排列点位，一次只开放并显示一个点，切换时会提示“点位 A 已沦陷，请前往占领点位 B”并播放提示音，完成本轮全部点位后结算。点位 ID 支持单个字母或单个数字，输入的大写字母会按同一小写 ID 保存。长方形使用两个角点，正方形使用管理员脚下中心与半径；未设置高度时覆盖全部高度。占点默认每 1 秒为每个已归属活动点增加 1 分。
+`async` 同时开放所有点；`sync` 每局随机排列点位，一次只开放并显示一个点，切换时会提示“A 已失守，下一目标：B”并播放提示音，完成本轮全部点位后结算。点位 ID 支持单个字母或单个数字，输入的大写字母会按同一小写 ID 保存。长方形使用两个角点，正方形使用管理员脚下中心与半径；未设置高度时覆盖全部高度。占点默认每 1 秒为每个已归属活动点增加 1 分。
 
 | 点位参数 | 说明 |
 | --- | --- |
@@ -467,6 +468,7 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 ```text
 /sfgame rule set captureTimeSeconds <秒>
 /sfgame rule set dominationStrategy <async|sync>
+/sfgame rule set dominationBossBar <score|time>
 /sfgame rule set captureUsePlayerDifference <true|false>
 /sfgame rule set captureDifferenceCoefficient <小数>
 /sfgame rule set captureMaxMultiplier <倍率>
@@ -475,7 +477,7 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame rule set syncHoldSeconds <秒>
 ```
 
-人数差计算开启时，占领速度为基础速度乘以第一名与第二名人数差，再乘以系数 `k`，最终受最大倍率限制。比赛中使用原版 Bossbar 显示点位进度。
+人数差计算开启时，占领速度为基础速度乘以第一名与第二名人数差，再乘以系数 `k`，最终受最大倍率限制。比赛中使用原版 Bossbar 显示点位进度，名称按 `dominationBossBar` 显示为 `A - 1000分`（分数）或 `A - 00:10`（时间），不再显示“点位 A”。
 
 占点模式会在每个当前开放点的中心上方显示发光悬浮字母。`async` 显示全部活动点，`sync` 只显示当前随机开放点；切点和比赛结束时会自动清理。
 

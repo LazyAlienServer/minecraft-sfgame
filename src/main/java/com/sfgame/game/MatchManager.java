@@ -330,7 +330,7 @@ public final class MatchManager {
                 && player.getInventory().getSlotWithRemainingSpace(stack) < 0) return false;
         if (!player.getInventory().add(stack)) return false;
         playerState.currency(modeId, balance - item.price());
-        player.sendSystemMessage(Component.translatable("sfgame.shop.bought.colored", item.name()), true);
+        player.sendSystemMessage(Component.translatable("sfgame.shop.bought", item.name()).withStyle(net.minecraft.ChatFormatting.GREEN), true);
         sync(player);
         return true;
     }
@@ -494,7 +494,7 @@ public final class MatchManager {
         SFGameSavedData data = data();
         if (!teams.bindingsValid(server, data)) {
             if (phase == MatchPhase.RUNNING || phase == MatchPhase.PREPARING || phase == MatchPhase.COUNTDOWN || phase == MatchPhase.RESULT) {
-                stop(false, Component.literal("Bound vanilla team was removed"));
+                stop(false, Component.translatable("sfgame.match.aborted.team_unbound").withStyle(net.minecraft.ChatFormatting.RED));
             }
             phase = MatchPhase.UNCONFIGURED;
             return;
@@ -584,7 +584,8 @@ public final class MatchManager {
                         rules().mapSnapshotMode(), rules().mapBlockAllowlist());
             } catch (Exception exception) {
                 server.getPlayerList().broadcastSystemMessage(Component.translatable(
-                        "sfgame.map_restore.failed", exception.getMessage()), false);
+                        "sfgame.map_restore.failed", exception.getMessage())
+                        .withStyle(net.minecraft.ChatFormatting.RED), false);
                 return false;
             }
         }
@@ -699,7 +700,7 @@ public final class MatchManager {
                 && teams.sideOf(player, data()) == breakthroughRuntime.attacker();
         if (state.participating() || attackerElectionLocked) {
             player.sendSystemMessage(Component.translatable(attackerElectionLocked
-                    ? "sfgame.menu.locked.election.error" : "sfgame.menu.locked.participating.error"));
+                    ? "sfgame.menu.locked.election" : "sfgame.menu.locked.participating").withStyle(net.minecraft.ChatFormatting.RED));
             sync(player);
             return false;
         }
@@ -708,7 +709,7 @@ public final class MatchManager {
 
     public boolean leaveFromMenu(ServerPlayer player) {
         if (isActiveMatchPhase()) {
-            player.sendSystemMessage(Component.translatable("sfgame.menu.locked.command_leave.error"));
+            player.sendSystemMessage(Component.translatable("sfgame.menu.locked.command_leave").withStyle(net.minecraft.ChatFormatting.RED));
             sync(player);
             return false;
         }
@@ -799,7 +800,7 @@ public final class MatchManager {
                 || !state.participating() || !state.respawning() || !state.awaitingRespawnSelection()) return false;
         RespawnSourceResolver.RespawnTarget target = respawnSourceResolver.resolve(player, optionId);
         if (target == null) {
-            player.sendSystemMessage(Component.translatable("sfgame.respawn.option_unavailable.error"));
+            player.sendSystemMessage(Component.translatable("sfgame.respawn.option_unavailable").withStyle(net.minecraft.ChatFormatting.RED));
             SFGameNetwork.openMenu(player);
             return false;
         }
@@ -887,7 +888,7 @@ public final class MatchManager {
             if (player.getInventory().getFreeSlot() < 0
                     && player.getInventory().getSlotWithRemainingSpace(stack) < 0) return false;
             if (!player.getInventory().add(stack)) return false;
-            granted = Component.translatable("sfgame.supply.item_granted.colored", itemName);
+            granted = Component.translatable("sfgame.supply.item_granted", itemName).withStyle(net.minecraft.ChatFormatting.GREEN);
         } else if (com.sfgame.data.SupplyOfferDefinition.ELITE_CLASS.equals(supply.type())) {
             ClassDefinition definition = classRegistry.getEliteForTeam(
                     data().selectedMode(), data().selectedMap(), side, supply.classId()).orElse(null);
@@ -898,7 +899,7 @@ public final class MatchManager {
             state.grantedEliteClass(data().selectedMode(), side, definition.id());
             state.currentClass(data().selectedMode(), side, definition.id());
             state.pendingClass(data().selectedMode(), side, definition.id());
-            granted = Component.translatable("sfgame.supply.elite_granted.colored", definition.displayName());
+            granted = Component.translatable("sfgame.supply.elite_granted", definition.displayName()).withStyle(net.minecraft.ChatFormatting.GREEN);
         } else {
             return false;
         }
@@ -1294,7 +1295,7 @@ public final class MatchManager {
             name = classRegistry.getEliteForTeam(data().selectedMode(), data().selectedMap(), side, supply.classId())
                     .map(ClassDefinition::displayName).orElse(supply.classId());
         }
-        Component message = Component.translatable("sfgame.supply.available.colored", name);
+        Component message = Component.translatable("sfgame.supply.available", name).withStyle(net.minecraft.ChatFormatting.AQUA);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!eligibleForSupplyNotification(player, side)) continue;
             player.sendSystemMessage(message);
@@ -1326,9 +1327,9 @@ public final class MatchManager {
     private void tickCountdown() {
         if (phaseTicks > 0) phaseTicks--;
         if (phaseTicks % 20 == 0 && phaseTicks > 0) {
-            Component title = Component.translatable("sfgame.match.countdown", phaseTicks / 20);
+            Component title = Component.translatable("sfgame.match.countdown", phaseTicks / 20).withStyle(net.minecraft.ChatFormatting.GOLD);
             forParticipants(player -> {
-                sendTitle(player, title, Component.translatable("sfgame.match.starting.colored"), 24);
+                sendTitle(player, title, Component.translatable("sfgame.match.starting").withStyle(net.minecraft.ChatFormatting.GOLD), 24);
                 playSound(player, SoundEvents.NOTE_BLOCK_PLING.get(), countdownPitch(phaseTicks / 20));
             });
         }
@@ -1390,8 +1391,9 @@ public final class MatchManager {
         } catch (Exception exception) {
             SFGame.LOGGER.error("Map snapshot restore failed", exception);
             server.getPlayerList().broadcastSystemMessage(Component.translatable(
-                    "sfgame.map_restore.failed", exception.getMessage()), false);
-            stop(false, Component.literal("Map snapshot restore failed"));
+                    "sfgame.map_restore.failed", exception.getMessage())
+                    .withStyle(net.minecraft.ChatFormatting.RED), false);
+            stop(false, Component.translatable("sfgame.match.aborted.map_restore").withStyle(net.minecraft.ChatFormatting.RED));
             return;
         }
 
@@ -1401,7 +1403,7 @@ public final class MatchManager {
 
         long elapsedMillis = mapRestoreSession.elapsedMillis();
         String seconds = String.format(Locale.ROOT, "%.2f", elapsedMillis / 1000.0);
-        Component complete = Component.translatable("sfgame.map_restore.complete.colored", seconds);
+        Component complete = Component.translatable("sfgame.map_restore.complete", seconds).withStyle(net.minecraft.ChatFormatting.GREEN);
         forParticipants(player -> {
             player.sendSystemMessage(complete, true);
             playSound(player, SoundEvents.PLAYER_LEVELUP, 1.15F);
@@ -1453,9 +1455,9 @@ public final class MatchManager {
         phase = MatchPhase.COUNTDOWN;
         phaseTicks = rules().startCountdownSeconds() * 20;
         if (phaseTicks == 0) { beginRunning(); return; }
-        Component title = Component.translatable("sfgame.match.countdown", rules().startCountdownSeconds());
+        Component title = Component.translatable("sfgame.match.countdown", rules().startCountdownSeconds()).withStyle(net.minecraft.ChatFormatting.GOLD);
         forParticipants(player -> {
-            sendTitle(player, title, Component.translatable("sfgame.match.starting.colored"), 24);
+            sendTitle(player, title, Component.translatable("sfgame.match.starting").withStyle(net.minecraft.ChatFormatting.GOLD), 24);
             playSound(player, SoundEvents.NOTE_BLOCK_PLING.get(), 1.0F);
         });
     }
@@ -1481,11 +1483,11 @@ public final class MatchManager {
         supplyService.beginRunning(data().activeMap(), data().selectedMode(), supplyAttacker, supplyDefender);
         forParticipants(player -> deploy(player, state(player), false));
         forParticipants(player -> {
-            sendTitle(player, Component.translatable("sfgame.match.start.colored"),
+            sendTitle(player, Component.translatable("sfgame.match.start").withStyle(net.minecraft.ChatFormatting.GREEN),
                     Component.empty(), 30);
             playSound(player, SoundEvents.PLAYER_LEVELUP, 1.0F);
         });
-        server.getPlayerList().broadcastSystemMessage(Component.translatable("sfgame.match.started"), false);
+        server.getPlayerList().broadcastSystemMessage(Component.translatable("sfgame.match.started").withStyle(net.minecraft.ChatFormatting.GREEN), false);
         syncAll();
     }
 
@@ -1511,7 +1513,7 @@ public final class MatchManager {
     private void tickResult() {
         if (phaseTicks > 0 && phaseTicks % 20 == 0) {
             int seconds = Math.max(1, phaseTicks / 20);
-            Component returning = Component.translatable("sfgame.result.returning.colored", seconds);
+            Component returning = Component.translatable("sfgame.result.returning", seconds).withStyle(net.minecraft.ChatFormatting.YELLOW);
             server.getPlayerList().getPlayers().forEach(player -> player.sendSystemMessage(returning, true));
         }
         if (--phaseTicks <= 0) finishToLobby();
@@ -1533,7 +1535,7 @@ public final class MatchManager {
             if (remainingSeconds > 0) {
                 Integer previous = lastRespawnCountdownSeconds.put(state.playerId(), remainingSeconds);
                 if (previous == null || previous != remainingSeconds) {
-                    Component countdown = Component.translatable("sfgame.respawn", remainingSeconds);
+                    Component countdown = Component.translatable("sfgame.respawn", remainingSeconds).withStyle(net.minecraft.ChatFormatting.GRAY);
                     player.sendSystemMessage(countdown, true);
                     playSound(player, SoundEvents.NOTE_BLOCK_HAT.get(), countdownPitch(remainingSeconds));
                 }
@@ -1544,7 +1546,7 @@ public final class MatchManager {
             if (usesRespawnSelectionMode(data().selectedMode())) {
                 if (!state.awaitingRespawnSelection()) {
                     state.awaitingRespawnSelection(true);
-                    player.sendSystemMessage(Component.translatable("sfgame.respawn.choose.colored"), true);
+                    player.sendSystemMessage(Component.translatable("sfgame.respawn.choose").withStyle(net.minecraft.ChatFormatting.YELLOW), true);
                     playSound(player, SoundEvents.NOTE_BLOCK_PLING.get(), 1.2F);
                     SFGameNetwork.openMenu(player);
                 }
@@ -1690,9 +1692,9 @@ public final class MatchManager {
 
     private void announceResult() {
         Component title = resultTitle();
-        Component subtitle = Component.translatable("sfgame.result.finished.colored");
+        Component subtitle = Component.translatable("sfgame.result.finished").withStyle(net.minecraft.ChatFormatting.GOLD);
         server.getPlayerList().broadcastSystemMessage(title, false);
-        Component returning = Component.translatable("sfgame.result.returning.colored", rules().resultSeconds());
+        Component returning = Component.translatable("sfgame.result.returning", rules().resultSeconds()).withStyle(net.minecraft.ChatFormatting.YELLOW);
         server.getPlayerList().getPlayers().forEach(player -> {
             sendTitle(player, title, subtitle, rules().resultSeconds() * 20);
             player.sendSystemMessage(returning, true);
@@ -1700,7 +1702,7 @@ public final class MatchManager {
         });
     }
     private Component resultTitle() {
-        if (result == TeamSide.NONE) return Component.translatable("sfgame.result.draw.colored");
+        if (result == TeamSide.NONE) return Component.translatable("sfgame.result.draw").withStyle(net.minecraft.ChatFormatting.GOLD);
         String mode = data().selectedMode();
         MatchRules currentRules = rules();
         if (GameModeRegistry.BREAKTHROUGH.equals(mode)) {
@@ -1709,12 +1711,12 @@ public final class MatchManager {
         if (GameModeRegistry.CAPTURE_THE_FLAG.equals(mode) && currentRules.ctfVariant() == CtfVariant.ASSAULT) {
             return roleResult(result, currentRules.ctfAttacker(), currentRules.ctfDefender());
         }
-        return Component.translatable("sfgame.result." + result.id() + ".colored");
+        return Component.translatable("sfgame.result." + result.id()).withStyle(result.color());
     }
     private static Component roleResult(TeamSide winner, TeamSide attacker, TeamSide defender) {
-        if (winner == attacker) return Component.translatable("sfgame.result.attacker." + attacker.id());
-        if (winner == defender) return Component.translatable("sfgame.result.defender." + defender.id());
-        return Component.translatable("sfgame.result." + winner.id() + ".colored");
+        if (winner == attacker) return Component.translatable("sfgame.result.attacker." + attacker.id()).withStyle(winner.color());
+        if (winner == defender) return Component.translatable("sfgame.result.defender." + defender.id()).withStyle(winner.color());
+        return Component.translatable("sfgame.result." + winner.id()).withStyle(winner.color());
     }
     static Component teamColored(TeamSide side, String key, Object... args) {
         return Component.translatable("sfgame.team_color." + side.id(), Component.translatable(key, args));
@@ -1912,7 +1914,14 @@ public final class MatchManager {
         }
     }
     void announceActionbar(Component message) {
-        for (ServerPlayer player : onlineMatchViewers()) player.sendSystemMessage(message, true);
+        announceActionbar(null, message);
+    }
+
+    void announceActionbar(@Nullable TeamSide side, Component message) {
+        for (ServerPlayer player : onlineMatchViewers()) {
+            if (side != null && teams.sideOf(player, data()) != side) continue;
+            player.sendSystemMessage(message, true);
+        }
     }
 
     private SFGameSavedData data() {

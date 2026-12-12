@@ -26,6 +26,18 @@ final class SFGameScreenTest {
         assertTrue(twentiethY + 96 <= bottom);
     }
     @Test
+    void electionSectionLeavesRoomForTheAbstainButtonAndTheNextHeading() {
+        int candidates = 3;
+        int rows = (candidates + 1) / 2;
+        int abstainBottom = 16 + rows * 26 + 22;
+        int sectionHeight = SFGameScreen.voteSectionHeight(candidates);
+
+        assertTrue(sectionHeight > abstainBottom);
+        assertEquals(abstainBottom + 6, sectionHeight);
+        assertEquals(44, SFGameScreen.voteSectionHeight(0));
+    }
+
+    @Test
     void respawnLabelsUseSourceTypeAndDirectBeaconName() {
         var squad = SFGameScreen.respawnLabel(new com.sfgame.network.MatchSnapshot.RespawnOption(
                 "squad:id", "squad", "Alpha")).getContents();

@@ -481,7 +481,8 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         if (transitionTicks > 0) transitionTicks--;
         if (changingLeg && transitionTicks > 0 && transitionTicks % 20 == 0) {
             manager.announceActionbar(Component.translatable(
-                    "sfgame.breakthrough.leg.preparation.countdown.colored", transitionTicks / 20));
+                    "sfgame.breakthrough.leg.preparation.countdown", transitionTicks / 20)
+                    .withStyle(net.minecraft.ChatFormatting.YELLOW));
         }
         if (transitionTicks > 0 || electionTicks > 0) return ModeTickResult.CONTINUE;
 
@@ -656,7 +657,7 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
                     Component.literal(displayId(point.id())), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS));
             TeamSide colorSide = state.owner() != TeamSide.NONE ? state.owner() : state.contender();
             bar.setColor(color(colorSide)); bar.setProgress((float) Math.max(0.0, Math.min(1.0, state.progress())));
-            bar.setName(Component.translatable("sfgame.point.label", displayId(point.id())));
+            bar.setName(Component.literal(displayId(point.id())));
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 PlayerMatchState playerState = manager.state(player);
                 if (playerState.participating() || playerState.queued()) bar.addPlayer(player); else bar.removePlayer(player);
@@ -835,14 +836,15 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         manager.modeRedeployAll(transitionTicks + 20);
         announceLegPreparation(manager);
         manager.announceActionbar(Component.translatable(
-                "sfgame.breakthrough.leg.preparation.countdown.colored", LEG_PREPARATION_SECONDS));
+                "sfgame.breakthrough.leg.preparation.countdown", LEG_PREPARATION_SECONDS)
+                .withStyle(net.minecraft.ChatFormatting.YELLOW));
     }
     private void announceObjective(MinecraftServer server, MatchManager manager, ArenaMap map) {
         String sector = currentSector(map).id();
         manager.announceTitleAndChat(
-                Component.translatable("sfgame.breakthrough.objective.title.colored", sector),
-                Component.translatable("sfgame.breakthrough.objective.subtitle.colored"),
-                Component.translatable("sfgame.breakthrough.objective.colored", sector),
+                Component.translatable("sfgame.breakthrough.objective.title", sector).withStyle(net.minecraft.ChatFormatting.GOLD),
+                Component.translatable("sfgame.breakthrough.objective.subtitle").withStyle(net.minecraft.ChatFormatting.AQUA),
+                Component.translatable("sfgame.breakthrough.objective", sector).withStyle(net.minecraft.ChatFormatting.YELLOW),
                 80);
     }
     private void announceNextAttackRound(MatchManager manager) {
@@ -866,9 +868,9 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
     }
     private void announceSectorTransition(MatchManager manager, String completed, String next, int transitionTicks) {
         manager.announceTitleAndChat(
-                Component.translatable("sfgame.breakthrough.sector.transition.title.colored", completed),
-                Component.translatable("sfgame.breakthrough.sector.transition.subtitle.colored", next),
-                Component.translatable("sfgame.breakthrough.sector.transition.chat.colored", completed, next),
+                Component.translatable("sfgame.breakthrough.sector.transition.title", completed).withStyle(net.minecraft.ChatFormatting.GOLD),
+                Component.translatable("sfgame.breakthrough.sector.transition.subtitle", next).withStyle(net.minecraft.ChatFormatting.AQUA),
+                Component.translatable("sfgame.breakthrough.sector.transition.chat", completed, next).withStyle(net.minecraft.ChatFormatting.YELLOW),
                 Math.max(80, transitionTicks));
     }
     private void announceAttackRoundRest(MatchManager manager) {
@@ -909,11 +911,11 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
     }
     private void announceLegPreparation(MatchManager manager) {
         manager.announceTitleAndChat(
-                Component.translatable("sfgame.breakthrough.leg.preparation.title.colored"),
-                Component.translatable("sfgame.breakthrough.leg.preparation.subtitle.colored",
-                        LEG_PREPARATION_SECONDS),
-                Component.translatable("sfgame.breakthrough.leg.preparation.chat.colored",
-                        LEG_PREPARATION_SECONDS),
+                Component.translatable("sfgame.breakthrough.leg.preparation.title").withStyle(net.minecraft.ChatFormatting.GOLD),
+                Component.translatable("sfgame.breakthrough.leg.preparation.subtitle",
+                        LEG_PREPARATION_SECONDS).withStyle(net.minecraft.ChatFormatting.AQUA),
+                Component.translatable("sfgame.breakthrough.leg.preparation.chat",
+                        LEG_PREPARATION_SECONDS).withStyle(net.minecraft.ChatFormatting.YELLOW),
                 5, 60, 20);
     }
     private Component roleName(TeamSide side) {

@@ -1,9 +1,11 @@
 package com.sfgame.game;
 
+import com.sfgame.data.MatchRules;
 import com.sfgame.data.SFGameSavedData;
 import com.sfgame.data.MapSnapshotMode;
 import com.sfgame.data.BreakthroughVariant;
 import com.sfgame.data.CarrierRestriction;
+import com.sfgame.data.DominationBossBar;
 import com.sfgame.data.PointActivationStrategy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -184,6 +186,22 @@ final class RuleConfigRegistryTest {
         assertThrows(IllegalArgumentException.class, () -> registry.setString(
                 GameModeRegistry.TEAM_DEATHMATCH, "arena", "ctfVariant", "classic"));
     }
+    @Test
+    void dominationBossBarDisplayIsAMapRule() {
+        SFGameSavedData data = new SFGameSavedData();
+        RuleConfigRegistry registry = new RuleConfigRegistry(directory);
+        assertTrue(registry.reload(data).isEmpty());
+        MatchRules fallback = data.rules(GameModeRegistry.DOMINATION);
+
+        assertEquals(DominationBossBar.TIME, registry.rules(
+                GameModeRegistry.DOMINATION, "default", fallback).dominationBossBar());
+        registry.setString(GameModeRegistry.DOMINATION, "default", "dominationBossBar", "SCORE");
+        assertEquals(DominationBossBar.SCORE, registry.rules(
+                GameModeRegistry.DOMINATION, "default", fallback).dominationBossBar());
+        assertThrows(IllegalArgumentException.class, () -> registry.setString(
+                GameModeRegistry.TEAM_DEATHMATCH, "default", "dominationBossBar", "score"));
+    }
+
     @Test
     void economyRulesAreModeScopedAndJsonBacked() {
         SFGameSavedData data = new SFGameSavedData();

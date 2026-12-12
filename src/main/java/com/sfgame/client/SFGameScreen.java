@@ -36,6 +36,9 @@ public final class SFGameScreen extends Screen {
     private static final int TALL_CARD_WIDTH = 72;
     private static final int TALL_CARD_HEIGHT = 96;
     private static final int TALL_CARD_GAP = 8;
+    private static final int VOTE_ROW_HEIGHT = 26;
+    private static final int VOTE_ABSTAIN_HEIGHT = 22;
+    private static final int VOTE_SECTION_GAP = 6;
 
     private boolean rebuilding;
     private int classScrollOffset;
@@ -130,10 +133,10 @@ public final class SFGameScreen extends Screen {
             prefixHeight += 16 + ((snapshot.respawnOptions().size() + 1) / 2) * 26 + 12;
         }
         if (showElection) {
-            prefixHeight += 16 + ((snapshot.captainCandidates().size() + 1) / 2) * 26 + 32;
+            prefixHeight += voteSectionHeight(snapshot.captainCandidates().size());
         }
         if (showAnchorElection) {
-            prefixHeight += 16 + ((snapshot.anchorCaptainCandidates().size() + 1) / 2) * 26 + 32;
+            prefixHeight += voteSectionHeight(snapshot.anchorCaptainCandidates().size());
         }
         BodyLayout layout = layoutBody(width, prefixHeight, supplyCount, shopCount);
         contentHeight = layout.contentHeight();
@@ -156,6 +159,7 @@ public final class SFGameScreen extends Screen {
             leave.active = joinedLobby;
             addBodyWidget(leave);
         }
+        if (showJoin || showLeave) contentY += 34;
         if (snapshot.awaitingRespawnSelection()) {
             respawnHeadingX = center - 150;
             respawnHeadingY = visibleHeadingY(contentY);
@@ -188,10 +192,11 @@ public final class SFGameScreen extends Screen {
                         contentToScreen(contentY + row * 26), 148, 22, Component.literal(candidate.name()),
                         button -> action(ClientActionPacket.Action.CAPTAIN_VOTE, candidate.uuid())));
             }
-            contentY += ((snapshot.captainCandidates().size() + 1) / 2) * 26;
-            addBodyWidget(new DarkButton(center - 75, contentToScreen(contentY), 150, 22,
+            contentY += ((snapshot.captainCandidates().size() + 1) / 2) * VOTE_ROW_HEIGHT;
+            addBodyWidget(new DarkButton(center - 75, contentToScreen(contentY), 150, VOTE_ABSTAIN_HEIGHT,
                     Component.translatable("sfgame.menu.captain.abstain"),
                     button -> action(ClientActionPacket.Action.CAPTAIN_ABSTAIN, "")));
+            contentY += VOTE_ABSTAIN_HEIGHT + VOTE_SECTION_GAP;
         }
         if (showAnchorElection) {
             anchorVoteHeadingX = center - 150;
@@ -205,10 +210,11 @@ public final class SFGameScreen extends Screen {
                         contentToScreen(contentY + row * 26), 148, 22, Component.literal(candidate.name()),
                         button -> action(ClientActionPacket.Action.CAPTAIN_VOTE, candidate.uuid())));
             }
-            contentY += ((snapshot.anchorCaptainCandidates().size() + 1) / 2) * 26;
-            addBodyWidget(new DarkButton(center - 75, contentToScreen(contentY), 150, 22,
+            contentY += ((snapshot.anchorCaptainCandidates().size() + 1) / 2) * VOTE_ROW_HEIGHT;
+            addBodyWidget(new DarkButton(center - 75, contentToScreen(contentY), 150, VOTE_ABSTAIN_HEIGHT,
                     Component.translatable("sfgame.anchor_captain.abstain"),
                     button -> action(ClientActionPacket.Action.CAPTAIN_ABSTAIN, "")));
+            contentY += VOTE_ABSTAIN_HEIGHT + VOTE_SECTION_GAP;
         }
 
         List<MatchSnapshot.ClassView> classPool = snapshot.captain()
@@ -239,6 +245,11 @@ public final class SFGameScreen extends Screen {
             addShopCards(snapshot.shopItems(), layout);
         }
         rebuilding = false;
+    }
+
+    static int voteSectionHeight(int candidates) {
+        int rows = (candidates + 1) / 2;
+        return 16 + rows * VOTE_ROW_HEIGHT + VOTE_ABSTAIN_HEIGHT + VOTE_SECTION_GAP;
     }
 
     static BodyLayout layoutBody(int width, int prefixHeight, int supplyCount, int shopCount) {
@@ -558,7 +569,7 @@ public final class SFGameScreen extends Screen {
             }
         }
         if (respawnHeadingY >= 0) {
-            Component respawnText = Component.translatable("sfgame.respawn.choose.colored");
+            Component respawnText = Component.translatable("sfgame.respawn.choose").withStyle(net.minecraft.ChatFormatting.YELLOW);
             graphics.drawString(font, respawnText, respawnHeadingX, respawnHeadingY,
                     SFGameText.colorOf(respawnText), true);
         }
@@ -568,7 +579,7 @@ public final class SFGameScreen extends Screen {
                     SFGameText.colorOf(captainText), true);
         }
         if (anchorVoteHeadingY >= 0) {
-            Component anchorText = Component.translatable("sfgame.anchor_captain.vote_title.colored");
+            Component anchorText = Component.translatable("sfgame.anchor_captain.vote_title").withStyle(net.minecraft.ChatFormatting.WHITE);
             graphics.drawString(font, anchorText, anchorVoteHeadingX, anchorVoteHeadingY,
                     SFGameText.colorOf(anchorText), true);
         }
@@ -597,7 +608,7 @@ public final class SFGameScreen extends Screen {
         if (supplyEmptyY >= 0) {
             graphics.enableScissor(0, CONTENT_TOP, width, height - CONTENT_BOTTOM_MARGIN);
             try {
-                Component emptyText = Component.translatable("sfgame.supply.empty.colored");
+                Component emptyText = Component.translatable("sfgame.supply.empty").withStyle(net.minecraft.ChatFormatting.GRAY);
                 graphics.drawCenteredString(font, emptyText, supplyEmptyX, supplyEmptyY,
                         SFGameText.colorOf(emptyText));
             } finally {
@@ -724,14 +735,14 @@ public final class SFGameScreen extends Screen {
 
     private static List<Component> shopTooltip(MatchSnapshot.ShopView view) {
         return List.of(Component.translatable("sfgame.tooltip.name", view.name()),
-                Component.translatable("sfgame.shop.price.colored", view.price()),
-                Component.translatable("sfgame.shop.buy.colored"));
+                Component.translatable("sfgame.shop.price", view.price()).withStyle(net.minecraft.ChatFormatting.GOLD),
+                Component.translatable("sfgame.shop.buy").withStyle(net.minecraft.ChatFormatting.GRAY));
     }
 
     private static List<Component> supplyTooltip(MatchSnapshot.SupplyView view) {
         return List.of(Component.translatable("sfgame.tooltip.name", view.name()),
-                Component.translatable("sfgame.supply.quantity.colored", view.quantity()),
-                Component.translatable("sfgame.supply.claim.colored"));
+                Component.translatable("sfgame.supply.quantity", view.quantity()).withStyle(net.minecraft.ChatFormatting.AQUA),
+                Component.translatable("sfgame.supply.claim").withStyle(net.minecraft.ChatFormatting.GRAY));
     }
 
     static class DarkButton extends Button {
@@ -819,13 +830,13 @@ public final class SFGameScreen extends Screen {
 
         static TallCardButton shop(int x, int y, MatchSnapshot.ShopView view, OnPress onPress) {
             return new TallCardButton(x, y, view.icon(), view.name(),
-                    Component.translatable("sfgame.shop.price.colored", view.price()),
+                    Component.translatable("sfgame.shop.price", view.price()).withStyle(net.minecraft.ChatFormatting.GOLD),
                     shopTooltip(view), onPress);
         }
 
         static TallCardButton supply(int x, int y, MatchSnapshot.SupplyView view, OnPress onPress) {
             return new TallCardButton(x, y, view.icon(), view.name(),
-                    Component.translatable("sfgame.supply.quantity.colored", view.quantity()),
+                    Component.translatable("sfgame.supply.quantity", view.quantity()).withStyle(net.minecraft.ChatFormatting.AQUA),
                     supplyTooltip(view), onPress);
         }
 

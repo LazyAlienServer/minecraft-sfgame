@@ -5,6 +5,7 @@ import com.sfgame.data.MapSnapshotMode;
 import com.sfgame.data.BreakthroughVariant;
 import com.sfgame.data.CarrierRestriction;
 import com.sfgame.data.CtfVariant;
+import com.sfgame.data.DominationBossBar;
 import com.sfgame.data.PointActivationStrategy;
 
 import java.lang.reflect.Method;
@@ -46,6 +47,7 @@ public final class AdminRuleCatalog {
                 Object result = getter.invoke(rules);
                 if (result instanceof MapSnapshotMode mode) return mode.id();
                 if (result instanceof PointActivationStrategy strategy) return strategy.name().toLowerCase(Locale.ROOT);
+                if (result instanceof DominationBossBar bar) return bar.id();
                 if (result instanceof BreakthroughVariant variant) return variant.name().toLowerCase(Locale.ROOT);
                 if (result instanceof CtfVariant variant) return variant.id();
                 if (result instanceof CarrierRestriction restriction) return restriction.id();
@@ -83,6 +85,7 @@ public final class AdminRuleCatalog {
             if (type == CarrierRestriction.class) return CarrierRestriction.fromId(text);
             if (type == MapSnapshotMode.class) return MapSnapshotMode.parse(text);
             if (type == PointActivationStrategy.class) return PointActivationStrategy.parse(text);
+            if (type == DominationBossBar.class) return DominationBossBar.parse(text);
             if (type == BreakthroughVariant.class) return BreakthroughVariant.valueOf(text.toUpperCase(Locale.ROOT));
             throw new IllegalArgumentException("Unsupported rule type " + type.getSimpleName());
         }
@@ -115,6 +118,7 @@ public final class AdminRuleCatalog {
 
             // Domination.
             enumeration("dominationStrategy", false, GameModeRegistry.DOMINATION),
+            enumeration("dominationBossBar", true, GameModeRegistry.DOMINATION),
             integer("scoreIntervalSeconds", 1, 300, true, GameModeRegistry.DOMINATION),
             integer("scorePerPoint", 1, 1_000, true, GameModeRegistry.DOMINATION),
             integer("syncHoldSeconds", 1, 3_600, true, GameModeRegistry.DOMINATION),
@@ -229,6 +233,7 @@ public final class AdminRuleCatalog {
         return switch (key) {
             case "mapSnapshotMode" -> List.of("allowlist", "full");
             case "dominationStrategy" -> List.of("async", "sync");
+            case "dominationBossBar" -> List.of("score", "time");
             case "breakthroughVariant" -> List.of("normal", "captain");
             case "ctfVariant" -> List.of("classic", "assault", "territory");
             case "ctfCarrierRestriction" -> List.of("normal", "movement_limited", "no_weapons");

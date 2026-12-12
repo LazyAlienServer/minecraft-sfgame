@@ -1196,12 +1196,12 @@ public final class SFGameCommands {
     }
 
     private static int stop(CommandContext<CommandSourceStack> context) {
-        MatchManager.get().stop(false, Component.literal("Match stopped by an administrator"));
+        MatchManager.get().stop(false, Component.translatable("sfgame.match.stopped_admin"));
         return success(context, "Match stopped");
     }
 
     private static int reset(CommandContext<CommandSourceStack> context) {
-        MatchManager.get().stop(false, Component.literal("SFGame runtime reset"));
+        MatchManager.get().stop(false, Component.translatable("sfgame.match.reset_admin"));
         return success(context, "Runtime state reset; arena coordinates were kept");
     }
 

@@ -35,12 +35,8 @@ public final class TeamCaptainService {
             Election election = new Election();
             election.electionTicks = Math.max(1, rules.captainVoteSeconds() * 20);
             elections.put(side, election);
+            announceElection(server, manager, side, false);
         }
-        manager.forParticipants(player -> {
-            if (elections.containsKey(manager.teams().sideOf(player, manager.savedData()))) {
-                SFGameNetwork.openMenu(player);
-            }
-        });
     }
 
     /** Returns true while any initial election is still running. */
@@ -52,7 +48,11 @@ public final class TeamCaptainService {
             if (election.electionTicks > 0) {
                 election.electionTicks--;
                 pending = true;
-                if (election.electionTicks == 0) resolve(server, manager, side, false);
+                if (election.electionTicks % 20 == 0) announceVoteCountdown(manager, side, election);
+                if (election.electionTicks == 0) {
+                    announceVoteCountdownFinished(manager, side);
+                    resolve(server, manager, side, false);
+                }
             }
         }
         return !pending && elections.values().stream().allMatch(election -> election.electionTicks <= 0);
@@ -124,7 +124,11 @@ public final class TeamCaptainService {
             }
             if (election.electionTicks > 0) {
                 election.electionTicks--;
-                if (election.electionTicks == 0) resolve(server, manager, side, true);
+                if (election.electionTicks % 20 == 0) announceVoteCountdown(manager, side, election);
+                if (election.electionTicks == 0) {
+                    announceVoteCountdownFinished(manager, side);
+                    resolve(server, manager, side, true);
+                }
             }
         }
     }
@@ -210,6 +214,18 @@ public final class TeamCaptainService {
                 SFGameNetwork.openMenu(player);
             }
         }
+        announceVoteCountdown(manager, side, election);
+    }
+
+    private void announceVoteCountdown(MatchManager manager, TeamSide side, Election election) {
+        if (election == null || election.electionTicks <= 0) return;
+        int seconds = Math.max(1, (election.electionTicks + 19) / 20);
+        manager.announceActionbar(side, Component.translatable("sfgame.anchor_captain.vote_countdown", seconds)
+                .withStyle(net.minecraft.ChatFormatting.YELLOW));
+    }
+
+    private void announceVoteCountdownFinished(MatchManager manager, TeamSide side) {
+        manager.announceActionbar(side, Component.empty());
     }
 
     private boolean captainStillOwnsRole(UUID playerId, TeamSide side, MatchManager manager) {

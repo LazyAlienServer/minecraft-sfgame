@@ -1,5 +1,6 @@
 package com.sfgame.data;
 
+import com.sfgame.game.GameModeDefinition;
 import com.sfgame.game.GameModeRegistry;
 import com.sfgame.game.TeamSide;
 import net.minecraft.core.BlockPos;
@@ -80,13 +81,16 @@ public final class SFGameSavedData extends SavedData {
     public boolean devMode() { return devMode; }
     public void devMode(boolean value) { devMode = value; setDirty(); }
     public MatchRules rules() { return rules(selectedMode); }
-    public MatchRules rules(String modeId) { return modeRules.computeIfAbsent(modeId, MatchRules::new); }
+    public MatchRules rules(String modeId) {
+        return modeRules.computeIfAbsent(normalizeModeKey(modeId), MatchRules::new);
+    }
 
     public boolean selectMode(String modeId) {
-        if (GameModeRegistry.get(modeId).isEmpty()) return false;
-        LinkedHashMap<String, ArenaMap> maps = mapsFor(modeId);
+        GameModeDefinition mode = GameModeRegistry.get(modeId).orElse(null);
+        if (mode == null) return false;
+        LinkedHashMap<String, ArenaMap> maps = mapsFor(mode.id());
         if (maps.isEmpty()) maps.put(DEFAULT_MAP, new ArenaMap(DEFAULT_MAP));
-        selectedMode = modeId;
+        selectedMode = mode.id();
         if (!maps.containsKey(selectedMap)) selectedMap = maps.keySet().iterator().next();
         setDirty();
         return true;
@@ -133,7 +137,8 @@ public final class SFGameSavedData extends SavedData {
     /** Replaces the in-memory maps after the external map JSON has been loaded. */
     public void replaceMaps(String modeId, Collection<ArenaMap> replacements) {
         if (GameModeRegistry.get(modeId).isEmpty()) return;
-        LinkedHashMap<String, ArenaMap> maps = mapsFor(modeId);
+        String normalizedMode = normalizeModeKey(modeId);
+        LinkedHashMap<String, ArenaMap> maps = mapsFor(normalizedMode);
         maps.clear();
         if (replacements != null) {
             for (ArenaMap map : replacements) {
@@ -141,7 +146,7 @@ public final class SFGameSavedData extends SavedData {
             }
         }
         if (maps.isEmpty()) maps.put(DEFAULT_MAP, new ArenaMap(DEFAULT_MAP));
-        if (selectedMode.equals(modeId) && !maps.containsKey(selectedMap)) selectedMap = maps.keySet().iterator().next();
+        if (selectedMode.equals(normalizedMode) && !maps.containsKey(selectedMap)) selectedMap = maps.keySet().iterator().next();
         setDirty();
     }
 
@@ -242,9 +247,9 @@ public final class SFGameSavedData extends SavedData {
                     }
                 }
             }
-            data.selectedMode = GameModeRegistry.get(tag.getString("SelectedMode")).isPresent()
-                    ? tag.getString("SelectedMode") : GameModeRegistry.TEAM_DEATHMATCH;
-            data.selectedMap = tag.getString("SelectedMap");
+            data.selectedMode = GameModeRegistry.get(tag.getString("SelectedMode"))
+                    .map(GameModeDefinition::id).orElse(GameModeRegistry.TEAM_DEATHMATCH);
+            data.selectedMap = normalizeMapKey(tag.getString("SelectedMap"));
         } else {
             // Version 1 migration: preserve the original single arena as tdm/default.
             ArenaMap legacy = data.mapsFor(GameModeRegistry.TEAM_DEATHMATCH).get(DEFAULT_MAP);
@@ -281,7 +286,15 @@ public final class SFGameSavedData extends SavedData {
     }
 
     private LinkedHashMap<String, ArenaMap> mapsFor(String modeId) {
-        return modeMaps.computeIfAbsent(modeId, ignored -> new LinkedHashMap<>());
+        return modeMaps.computeIfAbsent(normalizeModeKey(modeId), ignored -> new LinkedHashMap<>());
+    }
+
+    private static String normalizeModeKey(String modeId) {
+        return modeId == null ? "" : modeId.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String normalizeMapKey(String mapId) {
+        return SFGameId.isValid(mapId) ? SFGameId.normalize(mapId) : DEFAULT_MAP;
     }
 
     private ArenaMap activeMapRequired() {
@@ -292,6 +305,7 @@ public final class SFGameSavedData extends SavedData {
 
     public boolean mapConfigured(ArenaMap map, String modeId) {
         if (map == null || (map.lobby() == null && defaultLobby == null)) return false;
+        modeId = normalizeModeKey(modeId);
         // Dev mode is intentionally a player-count aid, but for the simple
         // TDM/domination maps it also permits a one-team sandbox arena.  The
         // specialised modes keep their own topology requirements (for

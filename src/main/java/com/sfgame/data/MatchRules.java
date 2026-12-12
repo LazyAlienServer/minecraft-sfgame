@@ -6,6 +6,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 
+import java.util.Locale;
 import java.util.Set;
 
 public final class MatchRules {
@@ -79,6 +80,7 @@ public final class MatchRules {
     private int ctfForwardFlagCaptureCurrency;
     private int ctfHomeFlagCaptureCurrency;
     private PointActivationStrategy dominationStrategy;
+    private DominationBossBar dominationBossBar;
     private BreakthroughVariant breakthroughVariant;
     private int breakthroughLegs;
     private int breakthroughAttackRounds;
@@ -90,7 +92,10 @@ public final class MatchRules {
     private CarrierRestriction ctfCarrierRestriction;
 
     public MatchRules() { this(GameModeRegistry.TEAM_DEATHMATCH); }
-    public MatchRules(String modeId) { this.modeId = modeId; reset(); }
+    public MatchRules(String modeId) {
+        this.modeId = modeId == null ? "" : modeId.trim().toLowerCase(Locale.ROOT);
+        reset();
+    }
     public String modeId() { return modeId; }
     public int maxPlayers() { return maxPlayers; }
     public boolean permitsPlayerCount(long count) {
@@ -139,6 +144,7 @@ public final class MatchRules {
     public int ctfForwardFlagCaptureCurrency() { return ctfForwardFlagCaptureCurrency; }
     public int ctfHomeFlagCaptureCurrency() { return ctfHomeFlagCaptureCurrency; }
     public PointActivationStrategy dominationStrategy() { return dominationStrategy; }
+    public DominationBossBar dominationBossBar() { return dominationBossBar; }
     public int breakthroughAttackRounds() { return breakthroughAttackRounds; }
     public BreakthroughVariant breakthroughVariant() { return breakthroughVariant; }
     public int breakthroughLegs() { return breakthroughLegs; }
@@ -206,6 +212,9 @@ public final class MatchRules {
     public void dominationStrategy(PointActivationStrategy value) {
         dominationStrategy = value == null ? PointActivationStrategy.ASYNC : value;
     }
+    public void dominationBossBar(DominationBossBar value) {
+        dominationBossBar = value == null ? DominationBossBar.TIME : value;
+    }
     public void breakthroughVariant(BreakthroughVariant value) {
         breakthroughVariant = value == null ? BreakthroughVariant.NORMAL : value;
     }
@@ -265,6 +274,7 @@ public final class MatchRules {
         ctfHomeFlagCaptureCurrency = 100;
         breakthroughAttackRounds = DEFAULT_BREAKTHROUGH_ATTACK_ROUNDS;
         dominationStrategy = PointActivationStrategy.ASYNC;
+        dominationBossBar = DominationBossBar.TIME;
         breakthroughVariant = BreakthroughVariant.NORMAL;
         breakthroughLegs = DEFAULT_BREAKTHROUGH_LEGS;
         breakthroughAttacker = TeamSide.RED;
@@ -313,6 +323,7 @@ public final class MatchRules {
         tag.putInt("CtfForwardFlagCaptureCurrency", ctfForwardFlagCaptureCurrency);
         tag.putInt("CtfHomeFlagCaptureCurrency", ctfHomeFlagCaptureCurrency);
         tag.putString("DominationStrategy", dominationStrategy.name().toLowerCase(java.util.Locale.ROOT));
+        tag.putString("DominationBossBar", dominationBossBar.id());
         tag.putString("BreakthroughVariant", breakthroughVariant.name().toLowerCase(java.util.Locale.ROOT));
         tag.putInt("BreakthroughLegs", breakthroughLegs);
         tag.putString("BreakthroughAttacker", breakthroughAttacker.id());
@@ -372,6 +383,7 @@ public final class MatchRules {
         if (tag.contains("CtfForwardFlagCaptureCurrency")) ctfForwardFlagCaptureCurrency(tag.getInt("CtfForwardFlagCaptureCurrency"));
         if (tag.contains("CtfHomeFlagCaptureCurrency")) ctfHomeFlagCaptureCurrency(tag.getInt("CtfHomeFlagCaptureCurrency"));
         if (tag.contains("DominationStrategy")) dominationStrategy(PointActivationStrategy.parse(tag.getString("DominationStrategy")));
+        if (tag.contains("DominationBossBar")) dominationBossBar(DominationBossBar.parse(tag.getString("DominationBossBar")));
         if (tag.contains("BreakthroughVariant")) breakthroughVariant(BreakthroughVariant.valueOf(tag.getString("BreakthroughVariant").toUpperCase(java.util.Locale.ROOT)));
         if (tag.contains("BreakthroughLegs")) breakthroughLegs(tag.getInt("BreakthroughLegs"));
         if (tag.contains("BreakthroughAttacker")) breakthroughAttacker(TeamSide.fromId(tag.getString("BreakthroughAttacker")));

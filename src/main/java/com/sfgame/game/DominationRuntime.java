@@ -2,6 +2,7 @@ package com.sfgame.game;
 
 import com.sfgame.data.ArenaMap;
 import com.sfgame.data.CapturePointDefinition;
+import com.sfgame.data.DominationBossBar;
 import com.sfgame.data.MatchRules;
 import com.sfgame.data.PointActivationStrategy;
 import net.minecraft.network.chat.Component;
@@ -155,12 +156,13 @@ public final class DominationRuntime implements MatchModeRuntime {
         });
         for (CapturePointDefinition point : active) {
             CapturePointState state = states.get(point.id());
+            MatchRules rules = manager.rules();
             ServerBossEvent bar = bossBars.computeIfAbsent(point.id(), ignored -> new ServerBossEvent(
-                    Component.literal(displayPointId(point.id())), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS));
+                    bossBarName(rules, point.id()), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS));
             TeamSide colorSide = state.owner() != TeamSide.NONE ? state.owner() : state.contender();
             bar.setColor(color(colorSide));
             bar.setProgress((float) Math.max(0.0, Math.min(1.0, state.progress())));
-            bar.setName(Component.translatable("sfgame.point.label", displayPointId(point.id())));
+            bar.setName(bossBarName(rules, point.id()));
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 PlayerMatchState playerState = manager.state(player);
                 if (playerState.participating() || playerState.queued()) bar.addPlayer(player); else bar.removePlayer(player);
@@ -186,6 +188,19 @@ public final class DominationRuntime implements MatchModeRuntime {
                                                 String completedPointId, String nextPointId) {
         announce(server, manager, Component.translatable("sfgame.point.transition",
                 displayPointId(completedPointId), displayPointId(nextPointId)));
+    }
+
+    static Component bossBarName(MatchRules rules, String pointId) {
+        String displayId = displayPointId(pointId);
+        if (rules.dominationBossBar() == DominationBossBar.SCORE) {
+            return Component.translatable("sfgame.point.bossbar.score", displayId, rules.scorePerPoint());
+        }
+        return Component.translatable("sfgame.point.bossbar.time", displayId, duration(rules.captureTimeSeconds()));
+    }
+
+    private static String duration(int seconds) {
+        int safe = Math.max(0, seconds);
+        return String.format(Locale.ROOT, "%02d:%02d", safe / 60, safe % 60);
     }
 
     private static String displayPointId(String pointId) {

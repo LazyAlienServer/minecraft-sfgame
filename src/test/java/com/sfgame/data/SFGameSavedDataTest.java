@@ -1,5 +1,6 @@
 package com.sfgame.data;
 
+import com.sfgame.game.GameModeRegistry;
 import com.sfgame.game.TeamSide;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class SFGameSavedDataTest {
@@ -362,6 +364,18 @@ final class SFGameSavedDataTest {
         config.addSector(second);
         assertEquals("a", config.sectors().get(0).points().get(0).id());
         assertEquals("a", config.sectors().get(1).points().get(0).id());
+    }
+
+    @Test
+    void modeAndMapIdsAreCaseInsensitive() {
+        SFGameSavedData data = new SFGameSavedData();
+
+        assertTrue(data.selectMode("DoMiNaTiOn"));
+        assertEquals(GameModeRegistry.DOMINATION, data.selectedMode());
+        assertTrue(data.createMap("My_Arena"));
+        assertEquals("my_arena", data.selectedMap());
+        assertEquals("my_arena", data.activeMap().id());
+        assertSame(data.rules("DOMINATION"), data.rules("domination"));
     }
 
     @Test
