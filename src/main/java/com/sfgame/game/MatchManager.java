@@ -1180,41 +1180,50 @@ public final class MatchManager {
         return color == null ? 0xFFFFFF : color & 0xFFFFFF;
     }
 
+    /** Pulled in from block faces so the overlay never sits on the exact same plane as terrain. */
+    private static final double DEV_BOX_INSET = 0.01;
+
     private static void addDevBox(List<MatchSnapshot.DevRegion> out, ArenaPosition position, int rgb, int alpha) {
-        double half = 0.4;
-        out.add(new MatchSnapshot.DevRegion(position.x() - half, position.y(), position.z() - half,
-                position.x() + half, position.y() + 1.8, position.z() + half, argb(alpha, rgb)));
+        double half = 0.4 - DEV_BOX_INSET;
+        out.add(new MatchSnapshot.DevRegion(position.x() - half, position.y() + DEV_BOX_INSET,
+                position.z() - half, position.x() + half, position.y() + 1.8 - DEV_BOX_INSET,
+                position.z() + half, argb(alpha, rgb)));
     }
 
     private void addDevRegion(List<MatchSnapshot.DevRegion> out, CaptureRegion region, int rgb, int alpha) {
-        double minX;
-        double maxX;
-        double minZ;
-        double maxZ;
+        double rawMinX;
+        double rawMaxX;
+        double rawMinZ;
+        double rawMaxZ;
         if (region instanceof BoxCaptureRegion box) {
-            minX = box.minX();
-            maxX = box.maxX() + 1.0;
-            minZ = box.minZ();
-            maxZ = box.maxZ() + 1.0;
+            rawMinX = box.minX();
+            rawMaxX = box.maxX() + 1.0;
+            rawMinZ = box.minZ();
+            rawMaxZ = box.maxZ() + 1.0;
         } else if (region instanceof SquareCaptureRegion square) {
-            minX = square.centerX() - square.radius();
-            maxX = square.centerX() + square.radius() + 1.0;
-            minZ = square.centerZ() - square.radius();
-            maxZ = square.centerZ() + square.radius() + 1.0;
+            rawMinX = square.centerX() - square.radius();
+            rawMaxX = square.centerX() + square.radius() + 1.0;
+            rawMinZ = square.centerZ() - square.radius();
+            rawMaxZ = square.centerZ() + square.radius() + 1.0;
         } else {
             return;
         }
-        int minY;
-        int maxY;
+        double minX = rawMinX + DEV_BOX_INSET;
+        double maxX = Math.max(minX + DEV_BOX_INSET, rawMaxX - DEV_BOX_INSET);
+        double minZ = rawMinZ + DEV_BOX_INSET;
+        double maxZ = Math.max(minZ + DEV_BOX_INSET, rawMaxZ - DEV_BOX_INSET);
+        double minY;
+        double maxY;
         if (region.minY() != null) {
-            minY = region.minY();
-            maxY = region.maxY() + 1;
+            minY = region.minY() + DEV_BOX_INSET;
+            maxY = Math.max(minY + DEV_BOX_INSET, region.maxY() + 1.0 - DEV_BOX_INSET);
         } else {
             ServerLevel level = SpawnRegionResolver.level(server, region.dimension());
             if (level == null) return;
-            minY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                    Mth.floor((minX + maxX) / 2.0), Mth.floor((minZ + maxZ) / 2.0));
-            maxY = minY + 4;
+            int surface = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    Mth.floor((rawMinX + rawMaxX) / 2.0), Mth.floor((rawMinZ + rawMaxZ) / 2.0));
+            minY = surface + DEV_BOX_INSET;
+            maxY = surface + 4.0 - DEV_BOX_INSET;
         }
         out.add(new MatchSnapshot.DevRegion(minX, minY, minZ, maxX, maxY, maxZ, argb(alpha, rgb)));
     }
