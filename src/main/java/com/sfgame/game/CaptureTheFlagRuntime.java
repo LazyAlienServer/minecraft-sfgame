@@ -1,9 +1,7 @@
 package com.sfgame.game;
 
-import com.sfgame.SFGame;
 import com.sfgame.data.ArenaMap;
 import com.sfgame.data.ArenaPosition;
-import com.sfgame.data.BoxCaptureRegion;
 import com.sfgame.data.CarrierRestriction;
 import com.sfgame.data.CaptureRegion;
 import com.sfgame.data.CtfForwardFlagDefinition;

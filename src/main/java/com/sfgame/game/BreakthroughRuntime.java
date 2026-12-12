@@ -25,7 +25,6 @@ import net.minecraft.world.BossEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.energy.IEnergyStorage;
 import net.minecraftforge.items.IItemHandler;
@@ -972,15 +971,6 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         if (!player.getPersistentData().getBoolean(CAPTAIN_GLOW_TAG)) return;
         player.setGlowingTag(false);
         player.getPersistentData().remove(CAPTAIN_GLOW_TAG);
-    }
-
-    private static ItemStack captainFlag(TeamSide side) {
-        ItemStack stack = new ItemStack(switch (side) {
-            case RED -> Blocks.RED_BANNER; case BLUE -> Blocks.BLUE_BANNER;
-            case YELLOW -> Blocks.YELLOW_BANNER; case GREEN -> Blocks.GREEN_BANNER; default -> Blocks.WHITE_BANNER;
-        });
-        stack.getOrCreateTag().putBoolean(CAPTAIN_FLAG_TAG, true);
-        return stack;
     }
 
     private static boolean isCaptainFlag(ItemStack stack) {

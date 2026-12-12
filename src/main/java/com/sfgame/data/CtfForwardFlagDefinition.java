@@ -3,7 +3,6 @@ package com.sfgame.data;
 import com.sfgame.game.TeamSide;
 import net.minecraft.nbt.CompoundTag;
 
-import javax.annotation.Nullable;
 
 public record CtfForwardFlagDefinition(String id, TeamSide owner, CaptureRegion region,
                                        ArenaPosition stand, int order) {

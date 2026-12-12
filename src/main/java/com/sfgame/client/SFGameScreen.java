@@ -7,7 +7,6 @@ import com.tacz.guns.api.TimelessAPI;
 import com.sfgame.SFGame;
 import com.sfgame.data.ItemStrings;
 import com.sfgame.game.MatchPhase;
-import com.sfgame.game.MatchManager;
 import com.sfgame.game.TeamSide;
 import com.sfgame.network.ClientActionPacket;
 import com.sfgame.network.MatchSnapshot;

@@ -5,7 +5,6 @@ import com.sfgame.data.ArenaMap;
 import com.sfgame.data.ArenaPosition;
 import com.sfgame.data.SFGameSavedData;
 import com.sfgame.entity.DeployableBeaconEntity;
-import com.sfgame.item.DeployableBeaconItem;
 import com.sfgame.registry.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

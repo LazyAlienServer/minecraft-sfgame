@@ -22,6 +22,8 @@ final class SupplyServiceTest {
         SupplyService service = new SupplyService();
         service.beginRunning(map, GameModeRegistry.DOMINATION, TeamSide.NONE, TeamSide.NONE);
 
+        assertFalse(service.hasDueTrigger(19));
+        assertTrue(service.hasDueTrigger(20));
         assertFalse(service.tick(19));
         assertTrue(service.tick(20));
         assertEquals(2, service.item(TeamSide.BLUE, "apples").orElseThrow().quantity());

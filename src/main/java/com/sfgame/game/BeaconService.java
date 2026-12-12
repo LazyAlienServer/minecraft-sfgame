@@ -2,7 +2,6 @@ package com.sfgame.game;
 import com.sfgame.data.MatchRules;
 
 import com.sfgame.entity.DeployableBeaconEntity;
-import com.sfgame.network.SFGameNetwork;
 import com.sfgame.registry.ModEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;

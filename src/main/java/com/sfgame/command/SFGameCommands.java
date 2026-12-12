@@ -22,7 +22,6 @@ import com.sfgame.data.BreakthroughSectorDefinition;
 import com.sfgame.data.BreakthroughVehicleDefinition;
 import com.sfgame.data.CtfForwardFlagDefinition;
 import com.sfgame.data.CtfHomeFlagDefinition;
-import com.sfgame.data.CaptureTheFlagMapConfig;
 import com.sfgame.game.BreakthroughRuntime;
 import com.sfgame.game.MatchHudService;
 import com.sfgame.game.GameModeDefinition;
@@ -50,6 +49,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.StringJoiner;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -2216,175 +2216,17 @@ public final class SFGameCommands {
     }
 
     private static String ruleValue(MatchRules rules, String key) {
-        if (!GameModeRegistry.DOMINATION.equals(rules.modeId())
-                && !GameModeRegistry.BREAKTHROUGH.equals(rules.modeId())
-                && !GameModeRegistry.CAPTURE_THE_FLAG.equals(rules.modeId())
-                && isCaptureOnlyRule(key)) {
-            throw new IllegalArgumentException(key + " is only available in a capture mode");
-        }
-        if (!GameModeRegistry.DOMINATION.equals(rules.modeId()) && isDominationOnlyRule(key)) {
-            throw new IllegalArgumentException(key + " is only available in domination mode");
-        }
-        if (!GameModeRegistry.BREAKTHROUGH.equals(rules.modeId()) && isBreakthroughOnlyRule(key)) {
-            throw new IllegalArgumentException(key + " is only available in breakthrough mode");
-        }
-        if (!GameModeRegistry.DOMINATION.equals(rules.modeId())
-                && !GameModeRegistry.BREAKTHROUGH.equals(rules.modeId())
-                && !GameModeRegistry.CAPTURE_THE_FLAG.equals(rules.modeId())
-                && (key.equals("squadMaxMembers") || key.equals("respawnBeaconHealth"))) {
-            throw new IllegalArgumentException(key + " is only available in a capture mode");
-        }
-        if (!GameModeRegistry.DOMINATION.equals(rules.modeId())
-                && !GameModeRegistry.BREAKTHROUGH.equals(rules.modeId())
-                && !GameModeRegistry.CAPTURE_THE_FLAG.equals(rules.modeId())
-                && (key.equals("captainVoteSeconds") || key.equals("captainReplacementVoteSeconds"))) {
-            throw new IllegalArgumentException(key + " is only available in domination, breakthrough, or ctf mode");
-        }
-        if (!GameModeRegistry.BREAKTHROUGH.equals(rules.modeId())
-                && !GameModeRegistry.CAPTURE_THE_FLAG.equals(rules.modeId())
-                && key.equals("attackerTickets")) {
-            throw new IllegalArgumentException(key + " is only available in breakthrough or ctf mode");
-        }
-        if (!GameModeRegistry.BREAKTHROUGH.equals(rules.modeId())
-                && !GameModeRegistry.CAPTURE_THE_FLAG.equals(rules.modeId())
-                && key.equals("showUnlimitedTickets")) {
-            throw new IllegalArgumentException(key + " is only available in breakthrough or ctf mode");
-        }
-        if (!GameModeRegistry.CAPTURE_THE_FLAG.equals(rules.modeId()) && isCtfOnlyRule(key)) {
-            throw new IllegalArgumentException(key + " is only available in ctf mode");
-        }
-        return switch (key) {
-            case "maxPlayers" -> Integer.toString(rules.maxPlayers());
-            case "scoreLimit" -> Integer.toString(rules.scoreLimit());
-            case "showUnlimitedTime" -> Boolean.toString(rules.showUnlimitedTime());
-            case "timeLimitSeconds" -> Integer.toString(rules.timeLimitSeconds());
-            case "startCountdownSeconds" -> Integer.toString(rules.startCountdownSeconds());
-            case "respawnSeconds" -> Integer.toString(rules.respawnSeconds());
-            case "respawnProtectionSeconds" -> Integer.toString(rules.respawnProtectionSeconds());
-            case "resultSeconds" -> Integer.toString(rules.resultSeconds());
-            case "captureTimeSeconds" -> Integer.toString(rules.captureTimeSeconds());
-            case "captureUsePlayerDifference" -> Boolean.toString(rules.captureUsePlayerDifference());
-            case "captureDifferenceCoefficient" -> Double.toString(rules.captureDifferenceCoefficient());
-            case "captureMaxMultiplier" -> Integer.toString(rules.captureMaxMultiplier());
-            case "scoreIntervalSeconds" -> Integer.toString(rules.scoreIntervalSeconds());
-            case "scorePerPoint" -> Integer.toString(rules.scorePerPoint());
-            case "syncHoldSeconds" -> Integer.toString(rules.syncHoldSeconds());
-            case "squadMaxMembers" -> Integer.toString(rules.squadMaxMembers());
-            case "respawnBeaconHealth" -> Integer.toString(rules.respawnBeaconHealth());
-            case "dominationStrategy" -> rules.dominationStrategy().name().toLowerCase(java.util.Locale.ROOT);
-            case "breakthroughVariant" -> rules.breakthroughVariant().name().toLowerCase(java.util.Locale.ROOT);
-            case "breakthroughLegs" -> Integer.toString(rules.breakthroughLegs());
-            case "breakthroughAttacker" -> rules.breakthroughAttacker().id();
-            case "breakthroughAttackRounds" -> Integer.toString(rules.breakthroughAttackRounds());
-            case "breakthroughDefender" -> rules.breakthroughDefender().id();
-            case "attackerTickets" -> Integer.toString(rules.attackerTickets());
-            case "showUnlimitedTickets" -> Boolean.toString(rules.showUnlimitedTickets());
-            case "sectorTransitionSeconds" -> Integer.toString(rules.sectorTransitionSeconds());
-            case "captainVoteSeconds" -> Integer.toString(rules.captainVoteSeconds());
-            case "captainReplacementVoteSeconds" -> Integer.toString(rules.captainReplacementVoteSeconds());
-            case "mapSnapshotMode" -> rules.mapSnapshotMode().id();
-            case "mapRestorePartitionDelayTicks" -> Integer.toString(rules.mapRestorePartitionDelayTicks());
-            case "mapRestoreAdaptiveThrottling" -> Boolean.toString(rules.mapRestoreAdaptiveThrottling());
-            case "mapRestoreTargetTickMillis" -> Integer.toString(rules.mapRestoreTargetTickMillis());
-            case "mapRestoreMaxPartitionsPerTick" -> Integer.toString(rules.mapRestoreMaxPartitionsPerTick());
-            case "attackerCaptainCaptureWeight" -> Double.toString(rules.attackerCaptainCaptureWeight());
-            case "defenderCaptureWeight" -> Double.toString(rules.defenderCaptureWeight());
-            case "ctfFlagReturnSeconds" -> Integer.toString(rules.ctfFlagReturnSeconds());
-            case "ctfHomeCaptureTimeSeconds" -> Integer.toString(rules.ctfHomeCaptureTimeSeconds());
-            case "economyEnabled" -> Boolean.toString(rules.economyEnabled());
-            case "killCurrency" -> Integer.toString(rules.killCurrency());
-            case "ctfTerritoryUnlockCurrency" -> Integer.toString(rules.ctfTerritoryUnlockCurrency());
-            case "ctfForwardFlagReplantCurrency" -> Integer.toString(rules.ctfForwardFlagReplantCurrency());
-            case "ctfForwardFlagCaptureCurrency" -> Integer.toString(rules.ctfForwardFlagCaptureCurrency());
-            case "ctfHomeFlagCaptureCurrency" -> Integer.toString(rules.ctfHomeFlagCaptureCurrency());
-            case "ctfVariant" -> rules.ctfVariant().id();
-            case "ctfAttacker" -> rules.ctfAttacker().id();
-            case "ctfDefender" -> rules.ctfDefender().id();
-            case "ctfCarrierRestriction" -> rules.ctfCarrierRestriction().id();
-            default -> throw new IllegalArgumentException("Unknown rule " + key);
-        };
-    }
-
-    private static boolean isDominationOnlyRule(String key) {
-        return key.equals("dominationStrategy") || key.equals("scoreIntervalSeconds")
-                || key.equals("scorePerPoint") || key.equals("syncHoldSeconds");
-    }
-
-    private static boolean isCaptureOnlyRule(String key) {
-        return key.equals("captureTimeSeconds") || key.equals("captureUsePlayerDifference")
-                || key.equals("captureDifferenceCoefficient") || key.equals("captureMaxMultiplier");
-    }
-
-    private static boolean isBreakthroughOnlyRule(String key) {
-        return key.equals("breakthroughVariant") || key.equals("breakthroughLegs")
-                || key.equals("breakthroughAttackRounds")
-                || key.equals("breakthroughAttacker") || key.equals("breakthroughDefender")
-                || key.equals("sectorTransitionSeconds") || key.equals("attackerCaptainGlowing")
-                || key.equals("attackerCaptainCaptureWeight")
-                || key.equals("defenderCaptureWeight");
-    }
-
-    private static boolean isCtfOnlyRule(String key) {
-        return key.equals("ctfVariant") || key.equals("ctfAttacker") || key.equals("ctfDefender")
-                || key.equals("ctfCarrierRestriction") || key.equals("ctfFlagReturnSeconds")
-                || key.equals("ctfHomeCaptureTimeSeconds") || key.equals("ctfTerritoryUnlockCurrency")
-                || key.equals("ctfForwardFlagReplantCurrency") || key.equals("ctfForwardFlagCaptureCurrency")
-                || key.equals("ctfHomeFlagCaptureCurrency");
+        return AdminRuleCatalog.find(rules.modeId(), key)
+                .map(definition -> definition.value(rules))
+                .orElseThrow(() -> new IllegalArgumentException("Rule is unavailable in this mode: " + key));
     }
 
 
     private static String rulesText(MatchRules r) {
-        String common = "maxPlayers=" + r.maxPlayers() + ", scoreLimit=" + r.scoreLimit()
-                + ", timeLimitSeconds=" + r.timeLimitSeconds()
-                + ", showUnlimitedTime=" + r.showUnlimitedTime()
-                + ", startCountdownSeconds=" + r.startCountdownSeconds() + ", respawnSeconds=" + r.respawnSeconds()
-                + ", respawnProtectionSeconds=" + r.respawnProtectionSeconds() + ", resultSeconds=" + r.resultSeconds()
-                + ", mapBlockBreaking=" + r.mapBlockBreaking()
-                + ", mapSnapshotMode=" + r.mapSnapshotMode().id()
-                + ", mapRestorePartitionDelayTicks=" + r.mapRestorePartitionDelayTicks()
-                + ", mapRestoreAdaptiveThrottling=" + r.mapRestoreAdaptiveThrottling()
-                + ", mapRestoreTargetTickMillis=" + r.mapRestoreTargetTickMillis()
-                + ", mapRestoreMaxPartitionsPerTick=" + r.mapRestoreMaxPartitionsPerTick();
-        if (GameModeRegistry.DOMINATION.equals(r.modeId())) return common + ", captureTimeSeconds=" + r.captureTimeSeconds()
-                + ", dominationStrategy=" + r.dominationStrategy().name().toLowerCase(java.util.Locale.ROOT)
-                + ", captureUsePlayerDifference=" + r.captureUsePlayerDifference()
-                + ", captureDifferenceCoefficient=" + r.captureDifferenceCoefficient()
-                + ", captureMaxMultiplier=" + r.captureMaxMultiplier()
-                + ", squadMaxMembers=" + r.squadMaxMembers() + ", respawnBeaconHealth=" + r.respawnBeaconHealth()
-                + ", scoreIntervalSeconds=" + r.scoreIntervalSeconds() + ", scorePerPoint=" + r.scorePerPoint()
-                + ", syncHoldSeconds=" + r.syncHoldSeconds()
-                + ", captainVoteSeconds=" + r.captainVoteSeconds()
-                + ", captainReplacementVoteSeconds=" + r.captainReplacementVoteSeconds();
-        if (GameModeRegistry.BREAKTHROUGH.equals(r.modeId())) return common + ", captureTimeSeconds=" + r.captureTimeSeconds()
-                + ", breakthroughVariant=" + r.breakthroughVariant().name().toLowerCase(java.util.Locale.ROOT)
-                + ", breakthroughLegs=" + r.breakthroughLegs()
-                + ", breakthroughAttackRounds=" + r.breakthroughAttackRounds()
-                + ", breakthroughAttacker=" + r.breakthroughAttacker().id()
-                + ", breakthroughDefender=" + r.breakthroughDefender().id()
-                + ", captureUsePlayerDifference=" + r.captureUsePlayerDifference()
-                + ", captureDifferenceCoefficient=" + r.captureDifferenceCoefficient()
-                + ", captureMaxMultiplier=" + r.captureMaxMultiplier() + ", attackerTickets=" + r.attackerTickets()
-                + ", showUnlimitedTickets=" + r.showUnlimitedTickets()
-                + ", sectorTransitionSeconds=" + r.sectorTransitionSeconds() + ", captainVoteSeconds=" + r.captainVoteSeconds()
-                + ", captainReplacementVoteSeconds=" + r.captainReplacementVoteSeconds()
-                + ", squadMaxMembers=" + r.squadMaxMembers() + ", respawnBeaconHealth=" + r.respawnBeaconHealth()
-                + ", attackerCaptainGlowing=" + r.attackerCaptainGlowing()
-                + ", attackerCaptainCaptureWeight=" + r.attackerCaptainCaptureWeight()
-                + ", defenderCaptureWeight=" + r.defenderCaptureWeight();
-        if (GameModeRegistry.CAPTURE_THE_FLAG.equals(r.modeId())) return common + ", captureTimeSeconds=" + r.captureTimeSeconds()
-                + ", ctfVariant=" + r.ctfVariant().id()
-                + ", ctfAttacker=" + r.ctfAttacker().id() + ", ctfDefender=" + r.ctfDefender().id()
-                + ", ctfCarrierRestriction=" + r.ctfCarrierRestriction().id()
-                + ", captureUsePlayerDifference=" + r.captureUsePlayerDifference()
-                + ", captureDifferenceCoefficient=" + r.captureDifferenceCoefficient()
-                + ", captureMaxMultiplier=" + r.captureMaxMultiplier() + ", attackerTickets=" + r.attackerTickets()
-                + ", showUnlimitedTickets=" + r.showUnlimitedTickets()
-                + ", ctfFlagReturnSeconds=" + r.ctfFlagReturnSeconds()
-                + ", ctfHomeCaptureTimeSeconds=" + r.ctfHomeCaptureTimeSeconds()
-                + ", squadMaxMembers=" + r.squadMaxMembers() + ", respawnBeaconHealth=" + r.respawnBeaconHealth()
-                + ", captainVoteSeconds=" + r.captainVoteSeconds()
-                + ", captainReplacementVoteSeconds=" + r.captainReplacementVoteSeconds();
-        return common;
+        StringJoiner joiner = new StringJoiner(", ");
+        AdminRuleCatalog.forMode(r.modeId())
+                .forEach(definition -> joiner.add(definition.key() + "=" + definition.value(r)));
+        return joiner.toString();
     }
 
     private static int success(CommandContext<CommandSourceStack> context, String message) {

@@ -5,7 +5,6 @@ import com.sfgame.game.GameModeRegistry;
 import com.sfgame.game.TeamSide;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

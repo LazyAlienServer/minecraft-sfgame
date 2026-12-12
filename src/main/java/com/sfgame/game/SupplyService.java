@@ -11,7 +11,6 @@ import com.sfgame.data.SupplyTriggerDefinition;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -140,6 +139,15 @@ public final class SupplyService {
         int count = supplies.get(side).size();
         supplies.get(side).clear();
         return count;
+    }
+
+    /** True when a match-time trigger is due on this tick, without mutating state. */
+    public boolean hasDueTrigger(long elapsedTicks) {
+        for (SupplyTriggerDefinition trigger : config.triggers()) {
+            if (!SupplyTriggerDefinition.MATCH_TIME.equals(trigger.event())) continue;
+            if (elapsedTicks >= nextFireTicks.getOrDefault(trigger.id(), Long.MAX_VALUE)) return true;
+        }
+        return false;
     }
 
     public boolean tick(long elapsedTicks) {

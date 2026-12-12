@@ -7,21 +7,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.sfgame.SFGame;
 import com.sfgame.data.MatchRules;
 import com.sfgame.data.BlockAllowlist;
-import com.sfgame.data.MapSnapshotMode;
-import com.sfgame.data.BreakthroughVariant;
-import com.sfgame.data.CarrierRestriction;
-import com.sfgame.data.CtfVariant;
-import com.sfgame.data.PointActivationStrategy;
 import com.sfgame.data.SFGameId;
 import com.sfgame.data.SFGameSavedData;
 
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -43,30 +38,8 @@ import java.util.Set;
  */
 public final class RuleConfigRegistry {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Set<String> COMMON = Set.of("maxPlayers", "scoreLimit", "timeLimitSeconds",
-            "showUnlimitedTime", "startCountdownSeconds", "respawnSeconds", "respawnProtectionSeconds", "resultSeconds", "mapBlockBreaking",
-            "mapBlockAllowlist", "mapSnapshotMode",
-            "mapRestorePartitionDelayTicks", "mapRestoreAdaptiveThrottling", "mapRestoreTargetTickMillis",
-            "mapRestoreMaxPartitionsPerTick");
-    private static final Set<String> CAPTURE = Set.of("captureTimeSeconds", "captureUsePlayerDifference",
-            "captureDifferenceCoefficient", "captureMaxMultiplier");
-    private static final Set<String> ECONOMY = Set.of("economyEnabled", "killCurrency");
-    private static final Set<String> DOMINATION = Set.of("dominationStrategy", "scoreIntervalSeconds", "scorePerPoint", "syncHoldSeconds",
-            "squadMaxMembers", "respawnBeaconHealth", "captainVoteSeconds", "captainReplacementVoteSeconds");
-    private static final Set<String> BREAKTHROUGH = Set.of("breakthroughVariant", "breakthroughLegs",
-            "breakthroughAttackRounds", "breakthroughAttacker", "breakthroughDefender", "attackerTickets", "showUnlimitedTickets", "sectorTransitionSeconds",
-            "captainVoteSeconds", "captainReplacementVoteSeconds", "attackerCaptainGlowing",
-            "attackerCaptainCaptureWeight", "defenderCaptureWeight", "squadMaxMembers", "respawnBeaconHealth");
-    private static final Set<String> CTF = Set.of("ctfVariant", "ctfAttacker", "ctfDefender", "ctfCarrierRestriction",
-            "attackerTickets", "showUnlimitedTickets", "ctfFlagReturnSeconds", "ctfHomeCaptureTimeSeconds",
-            "ctfTerritoryUnlockCurrency", "ctfForwardFlagReplantCurrency",
-            "ctfForwardFlagCaptureCurrency", "ctfHomeFlagCaptureCurrency",
-            "squadMaxMembers", "respawnBeaconHealth", "captainVoteSeconds", "captainReplacementVoteSeconds");
-    private static final Set<String> BOOLEAN_RULES = Set.of("captureUsePlayerDifference", "attackerCaptainGlowing",
-            "mapBlockBreaking", "mapRestoreAdaptiveThrottling", "economyEnabled", "showUnlimitedTime", "showUnlimitedTickets");
-    private static final Set<String> STRING_RULES = Set.of("mapSnapshotMode", "dominationStrategy",
-            "breakthroughVariant", "breakthroughAttacker", "breakthroughDefender",
-            "ctfVariant", "ctfAttacker", "ctfDefender", "ctfCarrierRestriction");
+    /** Rule keys persisted as JSON but not exposed through the administrator catalog. */
+    private static final Set<String> NON_CATALOG_RULES = Set.of("mapBlockAllowlist");
 
     private Path directory;
     private Path mapDirectory;
@@ -501,11 +474,6 @@ public final class RuleConfigRegistry {
         return Files.isRegularFile(mapPath(ref.modeId(), ref.mapId()));
     }
 
-    private static boolean hasRules(JsonObject document) {
-        JsonElement rules = document.has("rules") ? document.get("rules") : document.get("Rules");
-        return rules != null && rules.isJsonObject() && rules.getAsJsonObject().size() > 0;
-    }
-
     private static JsonObject readObjectAny(JsonObject parent, String key, String label, List<String> problems) {
         JsonElement existing = parent.has(key) ? parent.get(key) : parent.get(capitalize(key));
         if (existing == null || existing.isJsonNull()) return new JsonObject();
@@ -640,13 +608,11 @@ public final class RuleConfigRegistry {
     }
 
     private void apply(JsonObject source, MatchRules rules, String modeId, String label, List<String> problems) {
-        Set<String> allowed = allowed(modeId);
         for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
             String key = entry.getKey();
-            if (!allowed.contains(key)) { problems.add(label + ": unknown or unavailable rule " + key); continue; }
-            try {
-                JsonElement value = entry.getValue();
-                if ("mapBlockAllowlist".equals(key)) {
+            JsonElement value = entry.getValue();
+            if ("mapBlockAllowlist".equals(key)) {
+                try {
                     if (!value.isJsonArray()) throw new IllegalArgumentException("wrong JSON value type");
                     List<String> selectors = new ArrayList<>();
                     for (JsonElement selector : value.getAsJsonArray()) {
@@ -656,79 +622,50 @@ public final class RuleConfigRegistry {
                         selectors.add(BlockAllowlist.normalize(selector.getAsString()));
                     }
                     rules.mapBlockAllowlist(selectors);
-                    continue;
+                } catch (RuntimeException exception) {
+                    problems.add(label + ": invalid value for " + key);
                 }
-                if (!value.isJsonPrimitive()
-                        || BOOLEAN_RULES.contains(key) && !value.getAsJsonPrimitive().isBoolean()
-                        || STRING_RULES.contains(key) && !value.getAsJsonPrimitive().isString()
-                        || !BOOLEAN_RULES.contains(key) && !STRING_RULES.contains(key)
-                        && !value.getAsJsonPrimitive().isNumber()) {
-                    throw new IllegalArgumentException("wrong JSON value type");
-                }
-                switch (key) {
-                    case "maxPlayers" -> rules.maxPlayers(value.getAsInt());
-                    case "scoreLimit" -> rules.scoreLimit(value.getAsInt());
-                    case "timeLimitSeconds" -> rules.timeLimitSeconds(value.getAsInt());
-                    case "showUnlimitedTime" -> rules.showUnlimitedTime(value.getAsBoolean());
-                    case "showUnlimitedTickets" -> rules.showUnlimitedTickets(value.getAsBoolean());
-                    case "startCountdownSeconds" -> rules.startCountdownSeconds(value.getAsInt());
-                    case "respawnSeconds" -> rules.respawnSeconds(value.getAsInt());
-                    case "respawnProtectionSeconds" -> rules.respawnProtectionSeconds(value.getAsInt());
-                    case "resultSeconds" -> rules.resultSeconds(value.getAsInt());
-                    case "captureTimeSeconds" -> rules.captureTimeSeconds(value.getAsInt());
-                    case "captureUsePlayerDifference" -> rules.captureUsePlayerDifference(value.getAsBoolean());
-                    case "captureDifferenceCoefficient" -> rules.captureDifferenceCoefficient(value.getAsDouble());
-                    case "captureMaxMultiplier" -> rules.captureMaxMultiplier(value.getAsInt());
-                    case "scoreIntervalSeconds" -> rules.scoreIntervalSeconds(value.getAsInt());
-                    case "scorePerPoint" -> rules.scorePerPoint(value.getAsInt());
-                    case "syncHoldSeconds" -> rules.syncHoldSeconds(value.getAsInt());
-                    case "dominationStrategy" -> rules.dominationStrategy(PointActivationStrategy.parse(value.getAsString()));
-                    case "breakthroughVariant" -> rules.breakthroughVariant(BreakthroughVariant.valueOf(
-                            value.getAsString().toUpperCase(Locale.ROOT)));
-                    case "breakthroughLegs" -> rules.breakthroughLegs(value.getAsInt());
-                    case "breakthroughAttacker" -> rules.breakthroughAttacker(parseTeam(value.getAsString()));
-                    case "breakthroughAttackRounds" -> rules.breakthroughAttackRounds(value.getAsInt());
-                    case "breakthroughDefender" -> rules.breakthroughDefender(parseTeam(value.getAsString()));
-                    case "attackerTickets" -> rules.attackerTickets(value.getAsInt());
-                    case "sectorTransitionSeconds" -> rules.sectorTransitionSeconds(value.getAsInt());
-                    case "captainVoteSeconds" -> rules.captainVoteSeconds(value.getAsInt());
-                    case "captainReplacementVoteSeconds" -> rules.captainReplacementVoteSeconds(value.getAsInt());
-                    case "squadMaxMembers" -> rules.squadMaxMembers(value.getAsInt());
-                    case "respawnBeaconHealth" -> rules.respawnBeaconHealth(value.getAsInt());
-                    case "attackerCaptainGlowing" -> rules.attackerCaptainGlowing(value.getAsBoolean());
-                    case "mapBlockBreaking" -> rules.mapBlockBreaking(value.getAsBoolean());
-                    case "mapSnapshotMode" -> rules.mapSnapshotMode(MapSnapshotMode.parse(value.getAsString()));
-                    case "mapRestorePartitionDelayTicks" -> rules.mapRestorePartitionDelayTicks(value.getAsInt());
-                    case "mapRestoreAdaptiveThrottling" -> rules.mapRestoreAdaptiveThrottling(value.getAsBoolean());
-                    case "mapRestoreTargetTickMillis" -> rules.mapRestoreTargetTickMillis(value.getAsInt());
-                    case "mapRestoreMaxPartitionsPerTick" -> rules.mapRestoreMaxPartitionsPerTick(value.getAsInt());
-                    case "attackerCaptainCaptureWeight" -> rules.attackerCaptainCaptureWeight(value.getAsDouble());
-                    case "defenderCaptureWeight" -> rules.defenderCaptureWeight(value.getAsDouble());
-                    case "ctfFlagReturnSeconds" -> rules.ctfFlagReturnSeconds(value.getAsInt());
-                    case "ctfHomeCaptureTimeSeconds" -> rules.ctfHomeCaptureTimeSeconds(value.getAsInt());
-                    case "economyEnabled" -> rules.economyEnabled(value.getAsBoolean());
-                    case "killCurrency" -> rules.killCurrency(value.getAsInt());
-                    case "ctfTerritoryUnlockCurrency" -> rules.ctfTerritoryUnlockCurrency(value.getAsInt());
-                    case "ctfForwardFlagReplantCurrency" -> rules.ctfForwardFlagReplantCurrency(value.getAsInt());
-                    case "ctfForwardFlagCaptureCurrency" -> rules.ctfForwardFlagCaptureCurrency(value.getAsInt());
-                    case "ctfHomeFlagCaptureCurrency" -> rules.ctfHomeFlagCaptureCurrency(value.getAsInt());
-                    case "ctfVariant" -> rules.ctfVariant(parseCtfVariant(value.getAsString()));
-                    case "ctfAttacker" -> rules.ctfAttacker(parseTeam(value.getAsString()));
-                    case "ctfDefender" -> rules.ctfDefender(parseTeam(value.getAsString()));
-                    case "ctfCarrierRestriction" -> rules.ctfCarrierRestriction(parseCarrierRestriction(value.getAsString()));
-                    default -> problems.add(label + ": unsupported rule " + key);
-                }
+                continue;
+            }
+            AdminRuleCatalog.Definition definition = AdminRuleCatalog.find(modeId, key).orElse(null);
+            if (definition == null) {
+                problems.add(label + ": unknown or unavailable rule " + key);
+                continue;
+            }
+            try {
+                definition.set(rules, jsonValue(definition, value));
             } catch (RuntimeException exception) {
                 problems.add(label + ": invalid value for " + key);
             }
         }
     }
 
+    private static Object jsonValue(AdminRuleCatalog.Definition definition, JsonElement value) {
+        if (!value.isJsonPrimitive()) throw new IllegalArgumentException("wrong JSON value type");
+        JsonPrimitive primitive = value.getAsJsonPrimitive();
+        return switch (definition.type()) {
+            case BOOLEAN -> {
+                if (!primitive.isBoolean()) throw new IllegalArgumentException("wrong JSON value type");
+                yield primitive.getAsBoolean();
+            }
+            case INTEGER -> {
+                if (!primitive.isNumber()) throw new IllegalArgumentException("wrong JSON value type");
+                yield primitive.getAsInt();
+            }
+            case DECIMAL -> {
+                if (!primitive.isNumber()) throw new IllegalArgumentException("wrong JSON value type");
+                yield primitive.getAsDouble();
+            }
+            case ENUM -> {
+                if (!primitive.isString()) throw new IllegalArgumentException("wrong JSON value type");
+                yield AdminRuleCatalog.parse(definition, primitive.getAsString());
+            }
+        };
+    }
+
     private Set<String> allowed(String modeId) {
-        Set<String> result = new LinkedHashSet<>(COMMON);
-        if (GameModeRegistry.DOMINATION.equals(modeId)) { result.addAll(CAPTURE); result.addAll(DOMINATION); result.addAll(ECONOMY); }
-        if (GameModeRegistry.BREAKTHROUGH.equals(modeId)) { result.addAll(CAPTURE); result.addAll(BREAKTHROUGH); result.addAll(ECONOMY); }
-        if (GameModeRegistry.CAPTURE_THE_FLAG.equals(modeId)) { result.addAll(CAPTURE); result.addAll(CTF); result.addAll(ECONOMY); }
+        Set<String> result = new LinkedHashSet<>(NON_CATALOG_RULES);
+        AdminRuleCatalog.forMode(modeId).forEach(definition -> result.add(definition.key()));
         return result;
     }
 
@@ -741,73 +678,18 @@ public final class RuleConfigRegistry {
 
     private JsonObject ruleObject(String modeId, MatchRules r) {
         JsonObject object = new JsonObject();
-        object.addProperty("maxPlayers", r.maxPlayers());
-        object.addProperty("scoreLimit", r.scoreLimit());
-        object.addProperty("timeLimitSeconds", r.timeLimitSeconds());
-        object.addProperty("showUnlimitedTime", r.showUnlimitedTime());
-        object.addProperty("startCountdownSeconds", r.startCountdownSeconds());
-        object.addProperty("respawnSeconds", r.respawnSeconds());
-        object.addProperty("respawnProtectionSeconds", r.respawnProtectionSeconds());
-        object.addProperty("resultSeconds", r.resultSeconds());
-        object.addProperty("mapBlockBreaking", r.mapBlockBreaking());
+        for (AdminRuleCatalog.Definition definition : AdminRuleCatalog.forMode(modeId)) {
+            String value = definition.value(r);
+            switch (definition.type()) {
+                case BOOLEAN -> object.addProperty(definition.key(), Boolean.parseBoolean(value));
+                case INTEGER -> object.addProperty(definition.key(), Long.parseLong(value));
+                case DECIMAL -> object.addProperty(definition.key(), Double.parseDouble(value));
+                case ENUM -> object.addProperty(definition.key(), value);
+            }
+        }
         JsonArray allowlist = new JsonArray();
         r.mapBlockAllowlist().forEach(allowlist::add);
         object.add("mapBlockAllowlist", allowlist);
-        object.addProperty("mapSnapshotMode", r.mapSnapshotMode().id());
-        object.addProperty("mapRestorePartitionDelayTicks", r.mapRestorePartitionDelayTicks());
-        object.addProperty("mapRestoreAdaptiveThrottling", r.mapRestoreAdaptiveThrottling());
-        object.addProperty("mapRestoreTargetTickMillis", r.mapRestoreTargetTickMillis());
-        object.addProperty("mapRestoreMaxPartitionsPerTick", r.mapRestoreMaxPartitionsPerTick());
-        if (GameModeRegistry.DOMINATION.equals(modeId) || GameModeRegistry.BREAKTHROUGH.equals(modeId)
-                || GameModeRegistry.CAPTURE_THE_FLAG.equals(modeId)) {
-            object.addProperty("captureTimeSeconds", r.captureTimeSeconds());
-            object.addProperty("captureUsePlayerDifference", r.captureUsePlayerDifference());
-            object.addProperty("captureDifferenceCoefficient", r.captureDifferenceCoefficient());
-            object.addProperty("captureMaxMultiplier", r.captureMaxMultiplier());
-            object.addProperty("economyEnabled", r.economyEnabled());
-            object.addProperty("killCurrency", r.killCurrency());
-            object.addProperty("squadMaxMembers", r.squadMaxMembers());
-            object.addProperty("respawnBeaconHealth", r.respawnBeaconHealth());
-        }
-        if (GameModeRegistry.DOMINATION.equals(modeId)) {
-            object.addProperty("dominationStrategy", r.dominationStrategy().name().toLowerCase(Locale.ROOT));
-            object.addProperty("scoreIntervalSeconds", r.scoreIntervalSeconds());
-            object.addProperty("scorePerPoint", r.scorePerPoint());
-            object.addProperty("syncHoldSeconds", r.syncHoldSeconds());
-            object.addProperty("captainVoteSeconds", r.captainVoteSeconds());
-            object.addProperty("captainReplacementVoteSeconds", r.captainReplacementVoteSeconds());
-        }
-        if (GameModeRegistry.BREAKTHROUGH.equals(modeId)) {
-            object.addProperty("breakthroughAttackRounds", r.breakthroughAttackRounds());
-            object.addProperty("breakthroughVariant", r.breakthroughVariant().name().toLowerCase(Locale.ROOT));
-            object.addProperty("breakthroughLegs", r.breakthroughLegs());
-            object.addProperty("breakthroughAttacker", r.breakthroughAttacker().id());
-            object.addProperty("breakthroughDefender", r.breakthroughDefender().id());
-            object.addProperty("attackerTickets", r.attackerTickets());
-            object.addProperty("showUnlimitedTickets", r.showUnlimitedTickets());
-            object.addProperty("sectorTransitionSeconds", r.sectorTransitionSeconds());
-            object.addProperty("captainVoteSeconds", r.captainVoteSeconds());
-            object.addProperty("captainReplacementVoteSeconds", r.captainReplacementVoteSeconds());
-            object.addProperty("attackerCaptainGlowing", r.attackerCaptainGlowing());
-            object.addProperty("attackerCaptainCaptureWeight", r.attackerCaptainCaptureWeight());
-            object.addProperty("defenderCaptureWeight", r.defenderCaptureWeight());
-        }
-        if (GameModeRegistry.CAPTURE_THE_FLAG.equals(modeId)) {
-            object.addProperty("ctfVariant", r.ctfVariant().id());
-            object.addProperty("ctfAttacker", r.ctfAttacker().id());
-            object.addProperty("ctfDefender", r.ctfDefender().id());
-            object.addProperty("ctfCarrierRestriction", r.ctfCarrierRestriction().id());
-            object.addProperty("attackerTickets", r.attackerTickets());
-            object.addProperty("showUnlimitedTickets", r.showUnlimitedTickets());
-            object.addProperty("ctfFlagReturnSeconds", r.ctfFlagReturnSeconds());
-            object.addProperty("ctfHomeCaptureTimeSeconds", r.ctfHomeCaptureTimeSeconds());
-            object.addProperty("ctfTerritoryUnlockCurrency", r.ctfTerritoryUnlockCurrency());
-            object.addProperty("ctfForwardFlagReplantCurrency", r.ctfForwardFlagReplantCurrency());
-            object.addProperty("ctfForwardFlagCaptureCurrency", r.ctfForwardFlagCaptureCurrency());
-            object.addProperty("ctfHomeFlagCaptureCurrency", r.ctfHomeFlagCaptureCurrency());
-            object.addProperty("captainVoteSeconds", r.captainVoteSeconds());
-            object.addProperty("captainReplacementVoteSeconds", r.captainReplacementVoteSeconds());
-        }
         return object;
     }
 
@@ -858,20 +740,6 @@ public final class RuleConfigRegistry {
 
     private static String message(Throwable throwable) {
         return throwable.getMessage() == null ? throwable.getClass().getSimpleName() : throwable.getMessage();
-    }
-
-    private static TeamSide parseTeam(String value) {
-        TeamSide side = TeamSide.fromId(value);
-        if (side == TeamSide.NONE) throw new IllegalArgumentException("unknown team");
-        return side;
-    }
-
-    private static CtfVariant parseCtfVariant(String value) {
-        return CtfVariant.valueOf(value.trim().toUpperCase(Locale.ROOT));
-    }
-
-    private static CarrierRestriction parseCarrierRestriction(String value) {
-        return CarrierRestriction.valueOf(value.trim().toUpperCase(Locale.ROOT));
     }
 
     private record Scope(String id, String parent, JsonObject rules) { }

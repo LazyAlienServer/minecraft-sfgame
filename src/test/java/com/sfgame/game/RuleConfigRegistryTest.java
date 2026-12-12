@@ -218,4 +218,23 @@ final class RuleConfigRegistryTest {
                 GameModeRegistry.DOMINATION, "arena", "ctfHomeFlagCaptureCurrency", 1));
     }
 
+    @Test
+    void modeScopedRulesFollowTheAdminCatalogInTheMapLayout() {
+        SFGameSavedData data = new SFGameSavedData();
+        RuleConfigRegistry registry = new RuleConfigRegistry();
+        registry.useConfigRoot(directory);
+        assertTrue(registry.reload(data).isEmpty(), () -> registry.errors().toString());
+
+        // Breakthrough owns its sector timer; a stale CTF gate used to reject it.
+        registry.setInt(GameModeRegistry.BREAKTHROUGH, "default", "sectorTransitionSeconds", 7);
+        assertEquals(7, registry.rules(GameModeRegistry.BREAKTHROUGH, "default",
+                data.rules(GameModeRegistry.BREAKTHROUGH)).sectorTransitionSeconds());
+        // The CTF runtime reads captureTimeSeconds for territory captures.
+        registry.setInt(GameModeRegistry.CAPTURE_THE_FLAG, "default", "captureTimeSeconds", 23);
+        assertEquals(23, registry.rules(GameModeRegistry.CAPTURE_THE_FLAG, "default",
+                data.rules(GameModeRegistry.CAPTURE_THE_FLAG)).captureTimeSeconds());
+        assertThrows(IllegalArgumentException.class, () -> registry.setInt(
+                GameModeRegistry.CAPTURE_THE_FLAG, "default", "breakthroughLegs", 1));
+    }
+
 }

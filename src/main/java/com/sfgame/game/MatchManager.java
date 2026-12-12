@@ -10,7 +10,6 @@ import com.sfgame.data.ArenaMap;
 import com.sfgame.data.BreakthroughVariant;
 import com.sfgame.data.CtfVariant;
 import com.sfgame.data.MatchRules;
-import com.sfgame.data.MapSnapshotMode;
 import com.sfgame.data.SFGameSavedData;
 import com.sfgame.network.MatchSnapshot;
 import com.sfgame.network.SFGameNetwork;
@@ -76,6 +75,7 @@ public final class MatchManager {
 
     private MatchPhase phase = MatchPhase.UNCONFIGURED;
     private MinecraftServer server;
+    @Nullable private SFGameSavedData cachedData;
     private int phaseTicks;
     private int elapsedTicks;
     private Long commonTimeOverrideEndTick;
@@ -475,6 +475,7 @@ public final class MatchManager {
         teamCaptainService.clear(server);
         clearRespawnTimers();
         players.clear();
+        cachedData = null;
         server = null;
         phase = MatchPhase.UNCONFIGURED;
     }
@@ -935,25 +936,6 @@ public final class MatchManager {
 
     public void setRule(String key, int value) {
         ensureRuleChangeAllowed(key);
-        boolean domination = GameModeRegistry.DOMINATION.equals(data().selectedMode());
-        boolean breakthrough = GameModeRegistry.BREAKTHROUGH.equals(data().selectedMode());
-        boolean ctf = GameModeRegistry.CAPTURE_THE_FLAG.equals(data().selectedMode());
-        if (!domination && !breakthrough && !ctf && key.startsWith("capture")) {
-            throw new IllegalArgumentException(key + " is only available in a capture mode");
-        }
-        if (!domination && (key.equals("scoreIntervalSeconds") || key.equals("scorePerPoint") || key.equals("syncHoldSeconds"))) {
-            throw new IllegalArgumentException(key + " is only available in domination mode");
-        }
-        if (!domination && !breakthrough && !ctf && (key.equals("attackerTickets") || key.equals("sectorTransitionSeconds")
-                || key.equals("captainVoteSeconds") || key.equals("captainReplacementVoteSeconds"))) {
-            throw new IllegalArgumentException(key + " is only available in a capture mode");
-        }
-        if (!ctf && key.equals("sectorTransitionSeconds")) {
-            throw new IllegalArgumentException(key + " is only available in breakthrough mode");
-        }
-        if (!ctf && (key.equals("ctfFlagReturnSeconds") || key.equals("ctfHomeCaptureTimeSeconds"))) {
-            throw new IllegalArgumentException(key + " is only available in CTF mode");
-        }
         ruleConfigRegistry.setInt(data().selectedMode(), data().selectedMap(), key, value);
         onRuleChanged(key);
         syncAll();
@@ -961,35 +943,8 @@ public final class MatchManager {
 
     public void setRule(String key, boolean value) {
         ensureRuleChangeAllowed(key);
-        boolean domination = GameModeRegistry.DOMINATION.equals(data().selectedMode());
-        boolean breakthrough = GameModeRegistry.BREAKTHROUGH.equals(data().selectedMode());
-        boolean ctf = GameModeRegistry.CAPTURE_THE_FLAG.equals(data().selectedMode());
-        switch (key) {
-            case "captureUsePlayerDifference" -> {
-                if (!domination && !breakthrough && !ctf) throw new IllegalArgumentException(key + " is only available in a capture mode");
-            }
-            case "attackerCaptainGlowing" -> {
-                if (!breakthrough) throw new IllegalArgumentException(key + " is only available in breakthrough mode");
-            }
-            case "mapBlockBreaking" -> {
-                if (value && (data().activeMap() == null || data().activeMap().build().region() == null
-                        || !MapBuildSnapshotService.exists(server, data().selectedMode(), data().activeMap(),
-                        rules().mapSnapshotMode(), rules().mapBlockAllowlist()))) {
-                    throw new IllegalArgumentException("Set the map build box and save its snapshot before enabling mapBlockBreaking");
-                }
-            }
-            case "showUnlimitedTime" -> { }
-            case "showUnlimitedTickets" -> {
-                if (!breakthrough && !ctf) {
-                    throw new IllegalArgumentException(key + " is only available in breakthrough or ctf mode");
-                }
-            }
-            case "mapRestoreAdaptiveThrottling", "economyEnabled" -> {
-                if ("economyEnabled".equals(key) && !domination && !breakthrough && !ctf) {
-                    throw new IllegalArgumentException(key + " is only available in a capture mode");
-                }
-            }
-            default -> throw new IllegalArgumentException("Unknown boolean rule " + key);
+        if ("mapBlockBreaking".equals(key) && value && !mapSnapshotReady()) {
+            throw new IllegalArgumentException("Set the map build box and save its snapshot before enabling mapBlockBreaking");
         }
         ruleConfigRegistry.setBoolean(data().selectedMode(), data().selectedMap(), key, value);
         onRuleChanged(key);
@@ -998,19 +953,7 @@ public final class MatchManager {
 
     public void setRule(String key, double value) {
         ensureRuleChangeAllowed(key);
-        String mode = data().selectedMode();
-        boolean domination = GameModeRegistry.DOMINATION.equals(mode);
-        boolean breakthrough = GameModeRegistry.BREAKTHROUGH.equals(mode);
-        boolean ctf = GameModeRegistry.CAPTURE_THE_FLAG.equals(mode);
-        if (!domination && !breakthrough && !ctf) throw new IllegalArgumentException(key + " is only available in a capture mode");
-        switch (key) {
-            case "captureDifferenceCoefficient" -> { }
-            case "attackerCaptainCaptureWeight", "defenderCaptureWeight" -> {
-                if (!breakthrough) throw new IllegalArgumentException(key + " is only available in breakthrough mode");
-            }
-            default -> throw new IllegalArgumentException("Unknown decimal rule " + key);
-        }
-        ruleConfigRegistry.setDouble(mode, data().selectedMap(), key, value);
+        ruleConfigRegistry.setDouble(data().selectedMode(), data().selectedMap(), key, value);
         onRuleChanged(key);
         syncAll();
     }
@@ -1024,6 +967,13 @@ public final class MatchManager {
         ruleConfigRegistry.setString(data().selectedMode(), data().selectedMap(), key, normalized);
         onRuleChanged(key);
         syncAll();
+    }
+
+    private boolean mapSnapshotReady() {
+        ArenaMap map = data().activeMap();
+        return map != null && map.build().region() != null
+                && MapBuildSnapshotService.exists(server, data().selectedMode(), map,
+                rules().mapSnapshotMode(), rules().mapBlockAllowlist());
     }
 
     public void resetRules() {
@@ -1074,11 +1024,11 @@ public final class MatchManager {
         if ("squadMaxMembers".equals(key)) squadService.tick();
     }
     private void ensureRuleChangeAllowed(String key) {
-        AdminRuleCatalog.find(data().selectedMode(), key).ifPresent(definition -> {
-            if (!definition.hotReload() && isActiveMatchPhase()) {
-                throw new IllegalStateException(key + " can only be changed in the lobby");
-            }
-        });
+        AdminRuleCatalog.Definition definition = AdminRuleCatalog.find(data().selectedMode(), key)
+                .orElseThrow(() -> new IllegalArgumentException("Rule is unavailable in this mode: " + key));
+        if (!definition.hotReload() && isActiveMatchPhase()) {
+            throw new IllegalStateException(key + " can only be changed in the lobby");
+        }
     }
 
     public MatchSnapshot snapshot(ServerPlayer viewer) {
@@ -1443,10 +1393,14 @@ public final class MatchManager {
 
     private void tickRunning() {
         elapsedTicks++;
-        Map<TeamSide, Map<String, Integer>> before = supplyQuantities();
-        if (supplyService.tick(elapsedTicks)) {
-            notifyNewSupplyChanges(before);
-            syncAll();
+        // Supply diffing allocates per side; only pay for it on ticks where a
+        // time trigger is actually due (event triggers diff in supplyEvent).
+        if (supplyService.hasDueTrigger(elapsedTicks)) {
+            Map<TeamSide, Map<String, Integer>> before = supplyQuantities();
+            if (supplyService.tick(elapsedTicks)) {
+                notifyNewSupplyChanges(before);
+                syncAll();
+            }
         }
         MatchRules rules = rules();
         ModeTickResult modeResult = activeRuntime.tick(server, this, data().activeMap(), rules);
@@ -1864,11 +1818,18 @@ public final class MatchManager {
     }
 
     private SFGameSavedData data() {
+        if (cachedData != null) return cachedData;
         if (server == null) {
             server = ServerLifecycleHooks.getCurrentServer();
             if (server == null) throw new IllegalStateException("Server is not running");
         }
-        return SFGameSavedData.get(server);
+        cachedData = SFGameSavedData.get(server);
+        return cachedData;
+    }
+
+    /** Test seam: production data is resolved lazily by {@link #data()}. */
+    void useDataForTest(SFGameSavedData data) {
+        cachedData = data;
     }
 
     public SFGameSavedData savedData() { return data(); }

@@ -1,6 +1,7 @@
 package com.sfgame.game;
 
 import com.sfgame.data.BoxCaptureRegion;
+import com.sfgame.data.SFGameSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.GameType;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class MatchManagerGameModeTest {
@@ -177,5 +179,18 @@ final class MatchManagerGameModeTest {
         assertFalse(MatchManager.containsBuildBlock(region, "minecraft:overworld", new BlockPos(-28, 64, -354)));
         assertFalse(MatchManager.containsBuildBlock(region, "minecraft:overworld", new BlockPos(165, 64, -159)));
         assertFalse(MatchManager.containsBuildBlock(region, "minecraft:the_nether", new BlockPos(0, 64, -200)));
+    }
+    @Test
+    void breakthroughRulesAreWritableThroughTheAdminCatalog() {
+        MatchManager manager = new MatchManager();
+        SFGameSavedData data = new SFGameSavedData();
+        assertTrue(data.selectMode(GameModeRegistry.BREAKTHROUGH));
+        manager.useDataForTest(data);
+        manager.ruleConfigs().useConfigRoot(directory);
+        assertTrue(manager.ruleConfigs().reload(data).isEmpty());
+
+        manager.setRule("sectorTransitionSeconds", 7);
+        assertEquals(7, manager.rules().sectorTransitionSeconds());
+        assertThrows(IllegalArgumentException.class, () -> manager.setRule("ctfVariant", "classic"));
     }
 }

@@ -55,6 +55,37 @@ public final class AdminRuleCatalog {
                 throw new IllegalStateException("Could not read rule " + key, exception);
             }
         }
+
+        /**
+         * Writes one already-typed value through the matching {@link MatchRules}
+         * setter.  The setter keeps the authority for clamping and fallbacks; this
+         * only adapts between the catalog's value types and the field type.
+         */
+        public void set(MatchRules rules, Object value) {
+            try {
+                Method getter = MatchRules.class.getMethod(key);
+                Class<?> type = getter.getReturnType();
+                Method setter = MatchRules.class.getMethod(key, type);
+                setter.invoke(rules, adapt(type, value));
+            } catch (ReflectiveOperationException | RuntimeException exception) {
+                throw new IllegalArgumentException("Could not write rule " + key, exception);
+            }
+        }
+
+        private static Object adapt(Class<?> type, Object value) {
+            if (type == int.class) return ((Number) value).intValue();
+            if (type == double.class) return ((Number) value).doubleValue();
+            if (type == boolean.class) return value;
+            if (type == String.class) return value;
+            String text = String.valueOf(value);
+            if (type == TeamSide.class) return TeamSide.fromId(text);
+            if (type == CtfVariant.class) return CtfVariant.fromId(text);
+            if (type == CarrierRestriction.class) return CarrierRestriction.fromId(text);
+            if (type == MapSnapshotMode.class) return MapSnapshotMode.parse(text);
+            if (type == PointActivationStrategy.class) return PointActivationStrategy.parse(text);
+            if (type == BreakthroughVariant.class) return BreakthroughVariant.valueOf(text.toUpperCase(Locale.ROOT));
+            throw new IllegalArgumentException("Unsupported rule type " + type.getSimpleName());
+        }
     }
 
     private static final List<String> CAPTURE_MODES = List.of(
