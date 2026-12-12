@@ -112,8 +112,10 @@ public final class ArenaMap {
         if (lobby != null) tag.put("Lobby", lobby.save());
         TeamSide.PLAYABLE.forEach(side -> {
             tag.put(spawnKey(side), savePositions(spawnList(side)));
-            List<BoxCaptureRegion> regions = spawnRegionList(side);
-            if (!regions.isEmpty()) tag.put(spawnRegionKey(side), saveRegions(regions));
+            // Always write the list, even when empty: MapConfigRegistry.saveMap
+            // merges omitted JSON keys, so an absent list would resurrect a
+            // cleared region on the next reload.
+            tag.put(spawnRegionKey(side), saveRegions(spawnRegionList(side)));
         });
         tag.put("Domination", domination.save());
         tag.put("Breakthrough", breakthrough.save());

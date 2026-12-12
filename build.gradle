@@ -84,7 +84,7 @@ dependencies {
     def taczCoordinate = "curse.maven:timeless-and-classics-zero-${tacz_project_id}:${tacz_file_id}"
     compileOnly fg.deobf(taczCoordinate)
     taczDevRuntime fg.deobf(taczCoordinate)
-    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation platform('org.junit:junit-bom:5.14.5')
     testImplementation 'org.junit.jupiter:junit-jupiter'
 }
 

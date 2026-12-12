@@ -114,6 +114,17 @@ final class MapConfigRegistryTest {
         assertEquals(1, restored.spawnRegions(TeamSide.BLUE).size());
         assertEquals(10.0, restored.spawnRegions(TeamSide.BLUE).get(0).minX());
         assertTrue(restored.enabledTeams().contains(TeamSide.BLUE));
+
+        // saveMap merges omitted keys, so clearing the last region must persist
+        // an explicit empty list instead of leaving the old JSON array behind.
+        source.clearSpawnRegions(TeamSide.BLUE);
+        registry.saveMap(source.selectedMode(), source.activeMap());
+
+        SFGameSavedData cleared = new SFGameSavedData();
+        MapConfigRegistry third = new MapConfigRegistry();
+        third.useConfigRoot(directory);
+        assertTrue(third.reload(cleared).isEmpty());
+        assertTrue(cleared.spawnRegions(TeamSide.BLUE).isEmpty());
     }
 
     @Test
