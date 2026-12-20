@@ -23,6 +23,34 @@ final class RuleConfigRegistryTest {
     @TempDir Path directory;
 
     @Test
+    void multipleRuleParentsRespectOrder() {
+        SFGameSavedData data = new SFGameSavedData();
+        RuleConfigRegistry registry = new RuleConfigRegistry(directory);
+        assertTrue(registry.reload(data).isEmpty());
+        registry.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_a", "scoreLimit", 70);
+        registry.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_a", "timeLimitSeconds", 300);
+        registry.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_b", "scoreLimit", 80);
+        registry.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_b", "respawnSeconds", 7);
+
+        registry.setParents(GameModeRegistry.TEAM_DEATHMATCH, "child",
+                java.util.List.of("parent_a", "parent_b"));
+
+        MatchRules effective = registry.rules(GameModeRegistry.TEAM_DEATHMATCH, "child",
+                data.rules(GameModeRegistry.TEAM_DEATHMATCH));
+        assertEquals(70, effective.scoreLimit());
+        assertEquals(300, effective.timeLimitSeconds());
+        assertEquals(7, effective.respawnSeconds());
+        assertEquals(java.util.List.of("parent_a", "parent_b"),
+                registry.parents(GameModeRegistry.TEAM_DEATHMATCH, "child"));
+        assertTrue(registry.referencesTo(GameModeRegistry.TEAM_DEATHMATCH, "parent_b")
+                .contains(GameModeRegistry.TEAM_DEATHMATCH + "/child"));
+        RuleConfigRegistry restored = new RuleConfigRegistry(directory);
+        assertTrue(restored.reload(data).isEmpty());
+        assertEquals(java.util.List.of("parent_a", "parent_b"),
+                restored.parents(GameModeRegistry.TEAM_DEATHMATCH, "child"));
+    }
+
+    @Test
     void createsProfilesFromLegacyRulesAndPersistsMapOverrides() {
         SFGameSavedData data = new SFGameSavedData();
         data.rules(GameModeRegistry.TEAM_DEATHMATCH).scoreLimit(66);

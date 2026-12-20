@@ -26,6 +26,36 @@ public sealed interface CaptureRegion permits BoxCaptureRegion, SquareCaptureReg
     CaptureRegion withHeight(Integer minY, Integer maxY);
     CompoundTag save();
 
+    default double minBoundX() {
+        return this instanceof BoxCaptureRegion box ? box.minX()
+                : ((SquareCaptureRegion) this).centerX() - ((SquareCaptureRegion) this).radius();
+    }
+
+    default double maxBoundX() {
+        return this instanceof BoxCaptureRegion box ? box.maxX()
+                : ((SquareCaptureRegion) this).centerX() + ((SquareCaptureRegion) this).radius();
+    }
+
+    default double minBoundZ() {
+        return this instanceof BoxCaptureRegion box ? box.minZ()
+                : ((SquareCaptureRegion) this).centerZ() - ((SquareCaptureRegion) this).radius();
+    }
+
+    default double maxBoundZ() {
+        return this instanceof BoxCaptureRegion box ? box.maxZ()
+                : ((SquareCaptureRegion) this).centerZ() + ((SquareCaptureRegion) this).radius();
+    }
+
+    /** True when this region completely contains {@code other}, including height and dimension. */
+    default boolean containsRegion(CaptureRegion other) {
+        if (other == null || !dimension().equals(other.dimension())) return false;
+        if (minY() != null) {
+            if (other.minY() == null || other.minY() < minY() || other.maxY() > maxY()) return false;
+        }
+        return minBoundX() <= other.minBoundX() && maxBoundX() >= other.maxBoundX()
+                && minBoundZ() <= other.minBoundZ() && maxBoundZ() >= other.maxBoundZ();
+    }
+
     static CaptureRegion load(CompoundTag tag) {
         return switch (tag.getString("Type")) {
             case "box" -> BoxCaptureRegion.load(tag);

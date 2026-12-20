@@ -6,7 +6,6 @@ import com.sfgame.game.MatchPhase;
 import com.sfgame.network.AdminActionPacket;
 import com.sfgame.network.AdminSnapshot;
 import com.sfgame.network.SFGameNetwork;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -27,14 +26,10 @@ import java.util.Locale;
  * immediate hover/press feedback, with square corners throughout.
  */
 public final class SFGameAdminScreen extends Screen {
-    private static final int BACKGROUND = 0xF0101114;
-    private static final int SURFACE = 0xF01A1C20;
-    private static final int SURFACE_ALT = 0xF022252A;
-    private static final int SUB_NAV_SURFACE = 0xF017191D;
-    private static final int BORDER = 0xFF555A62;
-    private static final int ACCENT = 0xFFFFD54F;
-    private static final int HOT = 0xFF62D98B;
-    private static final int COLD = 0xFFA6ABB3;
+    private static final int BORDER = SFGameUi.BORDER;
+    private static final int ACCENT = SFGameUi.ACCENT;
+    private static final int HOT = SFGameUi.HOT;
+    private static final int COLD = SFGameUi.MUTED;
     private static final int RULE_ROW_HEIGHT = 38;
     private static final int TOP_ACTION_MARGIN = 16;
     private static final int TOP_ACTION_TOP = 6;
@@ -99,14 +94,14 @@ public final class SFGameAdminScreen extends Screen {
         addMapTabs(snapshot, arenaEditable);
 
         int pageWidth = 98;
-        addRenderableWidget(new SquareButton(panelLeft, 74, pageWidth, 22,
+        addRenderableWidget(new SquareButton(panelLeft, 77, pageWidth, 22,
                 Component.translatable("sfgame.admin.page.status"), page == Page.STATUS,
                 button -> changePage(Page.STATUS)));
-        addRenderableWidget(new SquareButton(panelLeft + pageWidth + 6, 74, pageWidth, 22,
+        addRenderableWidget(new SquareButton(panelLeft + pageWidth + 6, 77, pageWidth, 22,
                 Component.translatable("sfgame.admin.page.rules"), page == Page.RULES,
                 button -> changePage(Page.RULES)));
         if (page == Page.RULES) {
-            addRenderableWidget(new SquareButton(panelRight - 72, 74, 72, 22,
+            addRenderableWidget(new SquareButton(panelRight - 72, 77, 72, 22,
                     Component.translatable("sfgame.admin.refresh"), false,
                     button -> SFGameNetwork.sendToServer(AdminActionPacket.request(false))));
         }
@@ -119,7 +114,7 @@ public final class SFGameAdminScreen extends Screen {
         int panelWidth = Math.min(760, Math.max(320, width - 32));
         panelLeft = (width - panelWidth) / 2;
         panelRight = panelLeft + panelWidth;
-        contentTop = 102;
+        contentTop = 106;
         contentBottom = height - 18;
     }
 
@@ -154,7 +149,7 @@ public final class SFGameAdminScreen extends Screen {
             if (index >= selectedMode.maps().size()) break;
             AdminSnapshot.MapView map = selectedMode.maps().get(index);
             boolean selected = map.id().equals(snapshot.selectedMap());
-            SquareButton button = new SquareButton(panelLeft + visible * (tabWidth + gap), 53, tabWidth, 18,
+            SquareButton button = new SquareButton(panelLeft + visible * (tabWidth + gap), 55, tabWidth, 18,
                     Component.literal(map.name()), selected,
                     ignored -> SFGameNetwork.sendToServer(AdminActionPacket.selectMap(
                             snapshot.selectedMode(), map.id())));
@@ -253,7 +248,7 @@ public final class SFGameAdminScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (mouseY >= 52 && mouseY <= 72 && totalMapCount > visibleMapCount) {
+        if (mouseY >= 52 && mouseY <= 75 && totalMapCount > visibleMapCount) {
             int next = Math.max(0, Math.min(totalMapCount - visibleMapCount,
                     mapScroll + (delta < 0 ? 1 : -1)));
             if (next != mapScroll) {
@@ -297,18 +292,13 @@ public final class SFGameAdminScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
-        graphics.fill(0, 0, width, height, BACKGROUND);
-        Component screenTitle = SFGameText.colored("sfgame.ui.text", title);
-        graphics.drawString(font, screenTitle, panelLeft, 11, SFGameText.colorOf(screenTitle), false);
+        graphics.fill(panelLeft, 8, panelLeft + 3, 20, ACCENT);
+        graphics.drawString(font, SFGameUi.plain(title), panelLeft + 9, 10, SFGameUi.TEXT, true);
+        String subtitle = Component.translatable("sfgame.admin.subtitle").getString();
+        graphics.drawString(font, subtitle, panelLeft + 9 + font.width(SFGameUi.plain(title)) + 8, 11,
+                0xFFB6C3D4, true);
         AdminSnapshot snapshot = ClientAdminState.snapshot();
         if (snapshot != null) {
-            // The map selector is a child navigation row of the mode selector.
-            // Giving the whole row its own surface makes that relationship
-            // visible even when the selected mode only contains one map.
-            graphics.fill(panelLeft, 51, panelRight, 73, SUB_NAV_SURFACE);
-            outline(graphics, panelLeft, 51, panelRight, 73, BORDER);
-            graphics.fill(panelLeft, contentTop - 2, panelRight, contentBottom, SURFACE);
-            outline(graphics, panelLeft, contentTop - 2, panelRight, contentBottom, BORDER);
             if (page == Page.STATUS) renderStatus(graphics, snapshot);
             else renderRules(graphics, snapshot);
             renderMapScrollHints(graphics);
@@ -317,11 +307,11 @@ public final class SFGameAdminScreen extends Screen {
     }
 
     private void renderStatus(GuiGraphics graphics, AdminSnapshot snapshot) {
-        int gap = 8;
-        int availableWidth = panelRight - panelLeft - 24;
+        int gap = 10;
+        int availableWidth = panelRight - panelLeft - 28;
         int columns = availableWidth >= 600 ? 3 : availableWidth >= 330 ? 2 : 1;
         int cardWidth = (availableWidth - gap * (columns - 1)) / columns;
-        int x0 = panelLeft + 12;
+        int x0 = panelLeft + 14;
         List<StatusCard> cards = List.of(
                 new StatusCard("sfgame.admin.status.phase", phaseLabel(snapshot.phase()), "sfgame.ui.accent"),
                 new StatusCard("sfgame.admin.status.selection",
@@ -339,12 +329,12 @@ public final class SFGameAdminScreen extends Screen {
                 new StatusCard("sfgame.admin.status.scores", "R " + snapshot.redScore() + "  B " + snapshot.blueScore()
                         + "  Y " + snapshot.yellowScore() + "  G " + snapshot.greenScore(), "sfgame.ui.text")
         );
-        int cardHeight = 54;
+        int cardHeight = 58;
         int rows = (cards.size() + columns - 1) / columns;
-        int naturalHeight = 12 + rows * (cardHeight + gap) + 4 + 60 + 12;
+        int naturalHeight = 14 + rows * (cardHeight + gap) + 6 + 66 + 14;
         maxStatusScroll = Math.max(0, naturalHeight - Math.max(1, contentBottom - contentTop));
         statusScroll = Math.max(0, Math.min(statusScroll, maxStatusScroll));
-        int y0 = contentTop + 12 - statusScroll;
+        int y0 = contentTop + 14 - statusScroll;
 
         graphics.enableScissor(panelLeft, contentTop, panelRight, contentBottom);
         for (int i = 0; i < cards.size(); i++) {
@@ -353,46 +343,50 @@ public final class SFGameAdminScreen extends Screen {
             drawCard(graphics, x0 + column * (cardWidth + gap), y0 + row * (cardHeight + gap),
                     cardWidth, cardHeight, cards.get(i));
         }
-        int restoreY = y0 + rows * (cardHeight + gap) + 4;
-        renderRestoreStatus(graphics, snapshot, x0, restoreY, panelRight - panelLeft - 24, 60);
+        int restoreY = y0 + rows * (cardHeight + gap) + 6;
+        renderRestoreStatus(graphics, snapshot, x0, restoreY, panelRight - panelLeft - 28, 66);
         graphics.disableScissor();
 
         if (maxStatusScroll > 0) renderScrollBar(graphics, statusScroll, maxStatusScroll);
     }
 
     private void renderRestoreStatus(GuiGraphics graphics, AdminSnapshot snapshot, int x, int y, int width, int height) {
-        graphics.fill(x, y, x + width, y + height, SURFACE_ALT);
-        outline(graphics, x, y, x + width, y + height, BORDER);
-        Component restoreLabel = SFGameText.colored("sfgame.ui.muted",
-                Component.translatable("sfgame.admin.status.restore"));
-        graphics.drawString(font, restoreLabel, x + 10, y + 8, SFGameText.colorOf(restoreLabel), false);
+        int accent = snapshot.restoringMap() ? ACCENT : COLD;
+        SFGameUi.card(graphics, x, y, x + width, y + height, accent);
+        String restoreLabel = Component.translatable("sfgame.admin.status.restore").getString();
+        graphics.drawString(font, restoreLabel, x + 12, y + 9, SFGameUi.MUTED, false);
         String state = snapshot.restoringMap()
                 ? Component.translatable("sfgame.admin.restore.running").getString()
                 : Component.translatable("sfgame.admin.restore.idle").getString();
         String partitions = snapshot.totalPartitions() > 0
-                ? "  " + snapshot.restoredPartitions() + "/" + snapshot.totalPartitions() : "";
-        Component restoreValue = SFGameText.colored("sfgame.ui.text",
-                state + partitions + "  " + snapshot.restoreElapsedMillis() + " ms");
-        graphics.drawString(font, restoreValue, x + 10, y + 23, SFGameText.colorOf(restoreValue), false);
-        int barX = x + 10;
-        int barY = y + 41;
-        int barWidth = width - 20;
-        graphics.fill(barX, barY, barX + barWidth, barY + 8, 0xFF0D0E10);
-        int fill = (int) Math.round(barWidth * snapshot.restoreProgress());
-        graphics.fill(barX, barY, barX + fill, barY + 8, ACCENT);
+                ? "  ·  " + snapshot.restoredPartitions() + "/" + snapshot.totalPartitions() : "";
+        String restoreValue = state + partitions + "  ·  " + snapshot.restoreElapsedMillis() + " ms";
+        graphics.drawString(font, restoreValue, x + 12, y + 23, SFGameUi.TEXT, false);
+        int percent = (int) Math.round(snapshot.restoreProgress() * 100.0);
+        String percentText = percent + "%";
+        graphics.drawString(font, percentText, x + width - 12 - font.width(percentText), y + 9,
+                accent, false);
+        int barX = x + 12;
+        int barY = y + 45;
+        int barWidth = width - 24;
+        graphics.fill(barX, barY, barX + barWidth, barY + 8, 0xFF080B11);
+        SFGameUi.outline(graphics, barX, barY, barX + barWidth, barY + 8, 0xFF273447);
+        int fill = (int) Math.round((barWidth - 2) * snapshot.restoreProgress());
+        if (fill > 0) {
+            graphics.fill(barX + 1, barY + 1, barX + 1 + fill, barY + 7, accent);
+            graphics.fill(barX + 1, barY + 1, barX + 1 + fill, barY + 2, 0x66FFFFFF);
+        }
     }
 
     private void renderRules(GuiGraphics graphics, AdminSnapshot snapshot) {
         int hotY = contentTop + 6 - ruleScroll;
         graphics.enableScissor(panelLeft, contentTop, panelRight, contentBottom);
-        Component hotLabel = SFGameText.colored("sfgame.ui.hot",
-                Component.translatable("sfgame.admin.rules.hot"));
-        graphics.drawString(font, hotLabel, panelLeft + 10, hotY, SFGameText.colorOf(hotLabel), false);
+        SFGameUi.sectionHeading(graphics, font, Component.translatable("sfgame.admin.rules.hot"),
+                panelLeft + 10, hotY, HOT, true);
         int hotCount = (int) snapshot.rules().stream().filter(AdminSnapshot.RuleView::hotReload).count();
         int coldY = hotY + 24 + hotCount * RULE_ROW_HEIGHT;
-        Component coldLabel = SFGameText.colored("sfgame.ui.cold",
-                Component.translatable("sfgame.admin.rules.cold"));
-        graphics.drawString(font, coldLabel, panelLeft + 10, coldY, SFGameText.colorOf(coldLabel), false);
+        SFGameUi.sectionHeading(graphics, font, Component.translatable("sfgame.admin.rules.cold"),
+                panelLeft + 10, coldY, COLD, true);
         for (RuleControl control : ruleControls) renderRuleLabel(graphics, control);
         graphics.disableScissor();
         if (maxRuleScroll > 0) {
@@ -407,18 +401,22 @@ public final class SFGameAdminScreen extends Screen {
         int thumbHeight = Math.max(18, trackHeight * trackHeight / (trackHeight + maximum));
         thumbHeight = Math.min(trackHeight, thumbHeight);
         int thumbY = trackTop + (trackHeight - thumbHeight) * scroll / Math.max(1, maximum);
-        graphics.fill(panelRight - 4, trackTop, panelRight - 2, trackBottom, 0xFF33363B);
-        graphics.fill(panelRight - 5, thumbY, panelRight - 1, thumbY + thumbHeight, ACCENT);
+        graphics.fill(panelRight - 3, trackTop, panelRight - 1, trackBottom, 0x661A2433);
+        graphics.fill(panelRight - 4, thumbY, panelRight, thumbY + thumbHeight, ACCENT);
+        graphics.fill(panelRight - 4, thumbY, panelRight - 3, thumbY + thumbHeight, 0x88FFFFFF);
     }
 
     private void renderRuleLabel(GuiGraphics graphics, RuleControl control) {
         int y = control.y;
-        graphics.fill(panelLeft + 8, y + 3, panelRight - 8, y + RULE_ROW_HEIGHT - 3, SURFACE_ALT);
+        int rowAccent = control.rule.hotReload() ? HOT : COLD;
+        graphics.fill(panelLeft + 8, y + 3, panelRight - 8, y + RULE_ROW_HEIGHT - 3, 0xB0161F2C);
+        graphics.fill(panelLeft + 8, y + 3, panelLeft + 11, y + RULE_ROW_HEIGHT - 3, rowAccent);
+        graphics.fill(panelLeft + 11, y + 3, panelRight - 8, y + 4, 0x22FFFFFF);
+        SFGameUi.outline(graphics, panelLeft + 8, y + 3, panelRight - 8, y + RULE_ROW_HEIGHT - 3, 0x802C394C);
         String translationKey = "sfgame.admin.rule." + control.rule.key();
         Component translated = Component.translatable(translationKey);
         String label = translated.getString().equals(translationKey) ? control.rule.key() : translated.getString();
-        Component labelText = SFGameText.colored("sfgame.ui.text", label);
-        graphics.drawString(font, labelText, panelLeft + 16, y + 8, SFGameText.colorOf(labelText), false);
+        graphics.drawString(font, label, panelLeft + 18, y + 8, SFGameUi.TEXT, false);
         String range = switch (control.rule.type()) {
             case BOOLEAN -> control.rule.key();
             case ENUM -> control.rule.key() + "  ["
@@ -426,13 +424,17 @@ public final class SFGameAdminScreen extends Screen {
             case INTEGER, DECIMAL -> control.rule.key() + "  ["
                     + numericRangeText(control.rule.key(), control.rule.minimum(), control.rule.maximum()) + "]";
         };
-        Component rangeText = SFGameText.colored("sfgame.ui.muted", range);
-        graphics.drawString(font, rangeText, panelLeft + 16, y + 21, SFGameText.colorOf(rangeText), false);
-        Component badge = Component.translatable(control.rule.hotReload()
-                ? "sfgame.admin.badge.hot" : "sfgame.admin.badge.cold");
-        Component badgeText = SFGameText.colored(control.rule.hotReload() ? "sfgame.ui.hot" : "sfgame.ui.cold", badge);
-        int badgeX = panelRight - 266;
-        graphics.drawString(font, badgeText, badgeX, y + 14, SFGameText.colorOf(badgeText), false);
+        graphics.drawString(font, range, panelLeft + 18, y + 21, SFGameUi.MUTED, false);
+        String badgeLabel = Component.translatable(control.rule.hotReload()
+                ? "sfgame.admin.badge.hot" : "sfgame.admin.badge.cold").getString();
+        int badgeColor = control.rule.hotReload() ? HOT : COLD;
+        int badgeX = panelRight - 270;
+        int badgeWidth = font.width(badgeLabel) + 8;
+        graphics.fill(badgeX, y + 10, badgeX + badgeWidth, y + 22,
+                control.rule.hotReload() ? 0x332F7F60 : 0x22506078);
+        SFGameUi.outline(graphics, badgeX, y + 10, badgeX + badgeWidth, y + 22,
+                control.rule.hotReload() ? 0x995CE0A0 : 0x66506078);
+        graphics.drawString(font, badgeLabel, badgeX + 4, y + 12, badgeColor, false);
     }
 
     private static Component enumLabel(String key, String value) {
@@ -456,20 +458,17 @@ public final class SFGameAdminScreen extends Screen {
     }
 
     private void drawCard(GuiGraphics graphics, int x, int y, int width, int height, StatusCard card) {
-        graphics.fill(x, y, x + width, y + height, SURFACE_ALT);
-        outline(graphics, x, y, x + width, y + height, BORDER);
-        Component cardTitle = SFGameText.colored("sfgame.ui.muted", Component.translatable(card.titleKey));
-        graphics.drawString(font, cardTitle, x + 9, y + 9, SFGameText.colorOf(cardTitle), false);
-        String value = font.plainSubstrByWidth(card.value, width - 18);
-        Component cardValue = SFGameText.colored(card.colorKey, value);
-        graphics.drawString(font, cardValue, x + 9, y + 29, SFGameText.colorOf(cardValue), false);
+        int accent = SFGameUi.colorFor(card.colorKey);
+        SFGameUi.card(graphics, x, y, x + width, y + height, accent);
+        String title = Component.translatable(card.titleKey).getString();
+        graphics.drawString(font, title, x + 12, y + 9, SFGameUi.MUTED, false);
+        graphics.fill(x + width - 12, y + 11, x + width - 7, y + 16, accent);
+        String value = font.plainSubstrByWidth(card.value, width - 26);
+        graphics.drawString(font, value, x + 12, y + 28, accent, true);
     }
 
     private static void outline(GuiGraphics graphics, int left, int top, int right, int bottom, int color) {
-        graphics.fill(left, top, right, top + 1, color);
-        graphics.fill(left, bottom - 1, right, bottom, color);
-        graphics.fill(left, top, left + 1, bottom, color);
-        graphics.fill(right - 1, top, right, bottom, color);
+        SFGameUi.outline(graphics, left, top, right, bottom, color);
     }
 
     private static boolean isActiveMatch(MatchPhase phase) {
@@ -525,7 +524,6 @@ public final class SFGameAdminScreen extends Screen {
 
     private static class SquareButton extends Button {
         private final boolean selected;
-        private long pressedUntil;
         private boolean clipped;
         private int clipLeft;
         private int clipTop;
@@ -547,28 +545,26 @@ public final class SFGameAdminScreen extends Screen {
         }
 
         @Override
-        public void onPress() {
-            // Keep an observable pressed state for a few frames. The raw GLFW
-            // state alone can disappear between two rendered frames on a
-            // quick click, which made working buttons look unresponsive.
-            pressedUntil = Util.getMillis() + 140L;
-            super.onPress();
-        }
-
-        @Override
         public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
             if (clipped) graphics.enableScissor(clipLeft, clipTop, clipRight, clipBottom);
             boolean hovered = isHoveredOrFocused();
-            boolean pressed = Util.getMillis() < pressedUntil || isHovered && GLFW.glfwGetMouseButton(
-                    Minecraft.getInstance().getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
-            int background = !active ? 0xE0202124 : pressed ? 0xFF101114
-                    : hovered ? 0xFF34373D : selected ? 0xFF2A2D32 : 0xF01A1C20;
-            int border = selected ? ACCENT : hovered && active ? 0xFFFFFFFF : BORDER;
+            boolean enabled = active || selected;
+            int background = !enabled ? 0xC8141A24
+                    : hovered && active ? SFGameUi.HOVER
+                    : selected ? SFGameUi.SELECTED : 0xD8161F2D;
+            int border = selected ? ACCENT : hovered && active ? SFGameUi.BORDER_BRIGHT : BORDER;
             graphics.fill(getX(), getY(), getX() + width, getY() + height, background);
+            graphics.fill(getX() + 1, getY() + 1, getX() + width - 1, getY() + 2, 0x22FFFFFF);
             outline(graphics, getX(), getY(), getX() + width, getY() + height, border);
-            Component buttonText = SFGameText.colored(active ? "sfgame.ui.text" : "sfgame.ui.muted", getMessage());
-            graphics.drawCenteredString(Minecraft.getInstance().font, buttonText,
-                    getX() + width / 2, getY() + (height - 8) / 2, SFGameText.colorOf(buttonText));
+            if (selected) graphics.fill(getX(), getY() + height - 2, getX() + width, getY() + height, ACCENT);
+            if (hovered && active && !selected) {
+                graphics.fill(getX(), getY() + height - 1, getX() + width, getY() + height, 0x88F4C453);
+            }
+            int textColor = selected ? 0xFFFFF2C8 : !active ? SFGameUi.MUTED : SFGameUi.TEXT;
+            Font font = Minecraft.getInstance().font;
+            String text = font.plainSubstrByWidth(SFGameUi.plain(getMessage()), width - 8);
+            int textX = getX() + (width - font.width(text)) / 2;
+            graphics.drawString(font, text, textX, getY() + (height - 8) / 2 + 1, textColor, false);
             if (clipped) graphics.disableScissor();
         }
 
@@ -629,9 +625,12 @@ public final class SFGameAdminScreen extends Screen {
         @Override
         public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
             if (clipped) graphics.enableScissor(clipLeft, clipTop, clipRight, clipBottom);
-            int background = active ? 0xFF111215 : 0xFF202124;
+            int background = active ? 0xFF0F1621 : 0xFF171C25;
             int border = isFocused() && active ? ACCENT : BORDER;
             graphics.fill(frameX, frameY, frameX + frameWidth, frameY + frameHeight, background);
+            if (isHoveredOrFocused() && active) {
+                graphics.fill(frameX, frameY, frameX + frameWidth, frameY + 1, 0x66F4C453);
+            }
             outline(graphics, frameX, frameY, frameX + frameWidth, frameY + frameHeight, border);
             super.renderWidget(graphics, mouseX, mouseY, partialTick);
             if (clipped) graphics.disableScissor();

@@ -2,6 +2,7 @@ package com.sfgame.data;
 
 import com.google.gson.JsonObject;
 import com.sfgame.game.GameModeRegistry;
+import com.sfgame.game.MatchManager;
 import com.sfgame.game.TeamSide;
 import org.junit.jupiter.api.Test;
 
@@ -56,6 +57,18 @@ final class SupplyMapConfigTest {
                 "bad", "breakthrough_sector", "apples", "red", 1, 0, "", 0, 0, ""));
         assertThrows(IllegalArgumentException.class, () -> new SupplyTriggerDefinition(
                 "bad", "match_time", "apples", "red", 1, 0, "", -1, 0, ""));
+    }
+
+    @Test
+    void matchTimeSupplyIsAvailableInEveryModeIncludingTdm() {
+        List<TeamSide> teams = List.of(TeamSide.RED, TeamSide.BLUE);
+        SupplyMapConfig config = configWithOfferAndTrigger("match_time", "red");
+        for (String modeId : List.of(GameModeRegistry.TEAM_DEATHMATCH, GameModeRegistry.DOMINATION,
+                GameModeRegistry.BREAKTHROUGH, GameModeRegistry.CAPTURE_THE_FLAG)) {
+            assertTrue(MatchManager.supportsSupply(modeId), modeId);
+            assertTrue(config.validate(modeId, teams, TeamSide.NONE, TeamSide.NONE,
+                    (side, id) -> true).isEmpty(), modeId);
+        }
     }
 
     @Test

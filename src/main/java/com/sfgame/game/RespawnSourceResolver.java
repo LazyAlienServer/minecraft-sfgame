@@ -42,12 +42,14 @@ public final class RespawnSourceResolver {
                 .sorted(Comparator.comparing((ServerPlayer target) -> target.getGameProfile().getName(), String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(target -> target.getUUID().toString()))
                 .forEach(target -> result.add(new MatchSnapshot.RespawnOption(
-                        "squad:" + target.getUUID(), "squad", target.getGameProfile().getName())));
+                        "squad:" + target.getUUID(), "squad", target.getGameProfile().getName(),
+                        target.getUUID().toString())));
 
         UUID captain = captainFor(mode, side);
         ServerPlayer captainPlayer = captain == null ? null : manager.serverPlayer(captain);
         if (isLiveTarget(captainPlayer, side)) {
-            result.add(new MatchSnapshot.RespawnOption("captain", "captain", captainPlayer.getGameProfile().getName()));
+            result.add(new MatchSnapshot.RespawnOption("captain", "captain",
+                    captainPlayer.getGameProfile().getName(), captainPlayer.getUUID().toString()));
         }
 
         DeployableBeaconEntity beacon = manager.beacons().target(side);
@@ -58,11 +60,7 @@ public final class RespawnSourceResolver {
         if (GameModeRegistry.BREAKTHROUGH.equals(mode) && manager.savedData().activeMap() != null) {
             manager.breakthrough().respawnOptions(player, manager, manager.savedData().activeMap()).stream()
                     .filter(option -> "point".equals(option.type()))
-                    .forEach(option -> {
-                        ArenaPosition point = manager.breakthrough().respawnPosition(player, option.id(), manager,
-                                manager.savedData().activeMap());
-                        if (point != null) result.add(option);
-                    });
+                    .forEach(result::add);
         }
         return List.copyOf(result);
     }
@@ -123,7 +121,9 @@ public final class RespawnSourceResolver {
 
     private void addArenaOption(List<MatchSnapshot.RespawnOption> result, String id, String type, String targetName,
                                 @Nullable ArenaPosition position) {
-        if (position != null && fromArena(position) != null) result.add(new MatchSnapshot.RespawnOption(id, type, targetName));
+        if (position != null && fromArena(position) != null) {
+            result.add(new MatchSnapshot.RespawnOption(id, type, targetName));
+        }
     }
 
     @Nullable

@@ -2,14 +2,19 @@ package com.sfgame.game;
 
 import com.sfgame.data.ArenaPosition;
 import com.sfgame.data.ArenaMap;
+import com.sfgame.data.BoxCaptureRegion;
 import com.sfgame.data.BreakthroughSectorDefinition;
 import com.sfgame.data.CapturePointDefinition;
 import com.sfgame.data.SquareCaptureRegion;
 import com.sfgame.data.MatchRules;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class BreakthroughRuntimeTest {
@@ -18,6 +23,30 @@ final class BreakthroughRuntimeTest {
     private static final CapturePointDefinition POINT = new CapturePointDefinition("a",
             new SquareCaptureRegion("minecraft:overworld", 0, 0, 5, null, null), 1)
             .withRespawnPosition(INSIDE).withNearbyRespawnPosition(NEARBY);
+
+    @Test
+    void previewTexturePathIncludesMapSectorAndPoint() {
+        ArenaMap map = new ArenaMap("Arena_A");
+        BreakthroughSectorDefinition sector = new BreakthroughSectorDefinition("Sector_1", 1);
+
+        assertEquals("sfgame:textures/gui/respawn/points/breakthrough/arena_a/-sector_1/a.png",
+                BreakthroughRuntime.pointPreviewTexture(map, sector, "a"));
+    }
+
+    @Test
+    void previewTexturePathKeepsCaseSensitiveIdsDistinctAndResourceValid() {
+        ArenaMap map = new ArenaMap("arena_a");
+        String uppercase = BreakthroughRuntime.pointPreviewTexture(map,
+                new BreakthroughSectorDefinition("SectorA", 1), "A");
+        String lowercase = BreakthroughRuntime.pointPreviewTexture(map,
+                new BreakthroughSectorDefinition("sectora", 1), "a");
+
+        assertNotEquals(uppercase, lowercase);
+        assertEquals("sfgame:textures/gui/respawn/points/breakthrough/arena_a/-sector-a/-a.png", uppercase);
+        assertEquals("sfgame:textures/gui/respawn/points/breakthrough/arena_a/sectora/a.png", lowercase);
+        assertNotNull(net.minecraft.resources.ResourceLocation.tryParse(uppercase));
+        assertNotNull(net.minecraft.resources.ResourceLocation.tryParse(lowercase));
+    }
 
     @Test
     void usesInsidePositionForSecureOwnedPoint() {
@@ -36,6 +65,34 @@ final class BreakthroughRuntimeTest {
 
         state.advance(TeamSide.RED, 0.2, false);
         assertEquals(NEARBY, BreakthroughRuntime.pointRespawnPosition(POINT, state));
+    }
+
+    @Test
+    void perTeamRespawnTargetsChooseOwnInsideAndNearbyPools() {
+        ArenaPosition redInside = new ArenaPosition("minecraft:overworld", 1, 64, 1, 0, 0);
+        ArenaPosition redNearby = new ArenaPosition("minecraft:overworld", 2, 64, 2, 0, 0);
+        ArenaPosition blueInside = new ArenaPosition("minecraft:overworld", 3, 64, 3, 0, 0);
+        ArenaPosition blueNearby = new ArenaPosition("minecraft:overworld", 4, 64, 4, 0, 0);
+        CapturePointDefinition point = new CapturePointDefinition("a",
+                new SquareCaptureRegion("minecraft:overworld", 0, 0, 8, null, null), 1)
+                .withTeamRespawns(TeamSide.RED, new com.sfgame.data.PointRespawnDefinition(
+                        List.of(com.sfgame.data.SpawnTarget.dot(redInside)),
+                        List.of(com.sfgame.data.SpawnTarget.dot(redNearby))))
+                .withTeamRespawns(TeamSide.BLUE, new com.sfgame.data.PointRespawnDefinition(
+                        List.of(com.sfgame.data.SpawnTarget.dot(blueInside)),
+                        List.of(com.sfgame.data.SpawnTarget.dot(blueNearby))));
+        CapturePointState state = new CapturePointState();
+        state.reset(TeamSide.RED);
+
+        assertEquals(List.of(com.sfgame.data.SpawnTarget.dot(redInside)),
+                BreakthroughRuntime.pointRespawnTargets(point, state, TeamSide.RED));
+        assertEquals(List.of(com.sfgame.data.SpawnTarget.dot(blueInside)),
+                BreakthroughRuntime.pointRespawnTargets(point, state, TeamSide.BLUE));
+        state.contested(true);
+        assertEquals(List.of(com.sfgame.data.SpawnTarget.dot(redNearby)),
+                BreakthroughRuntime.pointRespawnTargets(point, state, TeamSide.RED));
+        assertEquals(List.of(com.sfgame.data.SpawnTarget.dot(blueNearby)),
+                BreakthroughRuntime.pointRespawnTargets(point, state, TeamSide.BLUE));
     }
 
     @Test
@@ -113,6 +170,49 @@ final class BreakthroughRuntimeTest {
         runtime.stop();
 
         assertEquals("active", runtime.subState());
+    }
+
+    @Test
+    void vehicleResetConditionsRespectSpawnToleranceOutOfAreaAndHeight() {
+        ArenaPosition spawn = new ArenaPosition("minecraft:overworld", 10, 64, -20, 0, 0);
+        assertTrue(BreakthroughRuntime.withinVehicleSpawnTolerance(
+                spawn, 0.2, "minecraft:overworld", 10, 64.2, -20));
+        assertTrue(BreakthroughRuntime.withinVehicleSpawnTolerance(
+                spawn, 0.2, "minecraft:overworld", 11.5, 64.8, -20));
+        assertFalse(BreakthroughRuntime.withinVehicleSpawnTolerance(
+                spawn, 0.2, "minecraft:overworld", 13, 64.2, -20));
+        assertFalse(BreakthroughRuntime.withinVehicleSpawnTolerance(
+                spawn, 0.2, "minecraft:the_nether", 10, 64.2, -20));
+
+        BoxCaptureRegion fullHeight = new BoxCaptureRegion("minecraft:overworld",
+                0, 99, 0, 99, null, null);
+        assertTrue(BreakthroughRuntime.isWithinVehicleArea(
+                fullHeight, "minecraft:overworld", 50, 300, 50));
+        assertFalse(BreakthroughRuntime.isWithinVehicleArea(
+                fullHeight, "minecraft:overworld", 100, 64, 50));
+        assertFalse(BreakthroughRuntime.isWithinVehicleArea(
+                fullHeight, "minecraft:the_nether", 50, 64, 50));
+
+        BoxCaptureRegion bounded = new BoxCaptureRegion("minecraft:overworld",
+                0, 99, 0, 99, 50, 80);
+        assertTrue(BreakthroughRuntime.isWithinVehicleArea(
+                bounded, "minecraft:overworld", 50, 80.9, 50));
+        assertFalse(BreakthroughRuntime.isWithinVehicleArea(
+                bounded, "minecraft:overworld", 50, 81, 50));
+
+        assertTrue(BreakthroughRuntime.exceedsVehicleHeightLimit(320, 304));
+        assertTrue(BreakthroughRuntime.exceedsVehicleHeightLimit(320, 305));
+        assertFalse(BreakthroughRuntime.exceedsVehicleHeightLimit(320, 303.9));
+    }
+
+    @Test
+    void unmannedVehicleClearDelayUsesBreakthroughRule() {
+        MatchRules rules = new MatchRules(GameModeRegistry.BREAKTHROUGH);
+        assertEquals(300, rules.breakthroughVehicleUnmannedClearSeconds());
+        assertEquals(5 * 60 * 20, BreakthroughRuntime.vehicleUnmannedResetTicks(rules));
+
+        rules.breakthroughVehicleUnmannedClearSeconds(45);
+        assertEquals(900, BreakthroughRuntime.vehicleUnmannedResetTicks(rules));
     }
 
     @Test

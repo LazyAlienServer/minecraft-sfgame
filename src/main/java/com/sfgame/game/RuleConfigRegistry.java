@@ -148,48 +148,90 @@ public final class RuleConfigRegistry {
     }
 
     public synchronized void setParent(String modeId, String mapId, String parent) {
+        setParents(modeId, mapId, parent == null ? List.of() : List.of(parent));
+    }
+
+    public synchronized void setParents(String modeId, String mapId, List<String> rawParents) {
         String normalizedMap = normalizeMap(mapId);
+        List<String> raw = rawParents == null ? List.of() : rawParents;
         if (mapLayout) {
-            MapParentRef parentRef = MapParentRef.parse(parent, modeId);
+            List<MapParentRef> refs = new ArrayList<>();
             MapParentRef currentRef = new MapParentRef(modeId, normalizedMap);
-            if (currentRef.equals(parentRef)) throw new IllegalArgumentException("A map cannot inherit itself");
-            if (!mapScopeExists(parentRef)) {
-                throw new IllegalArgumentException("Unknown rule parent map: " + parentRef.canonical());
+            for (String value : raw) {
+                MapParentRef ref = MapParentRef.parse(value, modeId);
+                if (currentRef.equals(ref)) throw new IllegalArgumentException("A map cannot inherit itself");
+                if (!refs.contains(ref)) refs.add(ref);
             }
-            setMapParent(modeId, normalizedMap, parentRef);
+            if (refs.isEmpty()) refs.add(new MapParentRef(modeId, "base"));
+            for (MapParentRef ref : refs) {
+                if (!mapScopeExists(ref)) {
+                    throw new IllegalArgumentException("Unknown rule parent map: " + ref.canonical());
+                }
+            }
+            List<String> problems = new ArrayList<>();
+            MatchRules inherited = resolveInheritedRules(modeId, refs, mapProfiles, problems);
+            if (!problems.isEmpty()) throw new IllegalArgumentException(String.join("; ", problems));
+            MatchRules current = rules(modeId, normalizedMap, new MatchRules(modeId));
+            JsonObject overrides = ruleDiff(modeId, current, inherited);
+            List<String> canonical = refs.stream().map(MapParentRef::canonical).toList();
+            mutateMap(modeId, normalizedMap, document -> {
+                putParents(document, canonical);
+                document.add("rules", overrides);
+            });
             return;
         }
-        String normalizedParent = parent == null ? "base" : parent.trim().toLowerCase(Locale.ROOT);
-        if (!"base".equals(normalizedParent) && !SFGameId.isValid(normalizedParent)) {
-            throw new IllegalArgumentException("Invalid rule parent: " + parent);
+        List<String> normalized = new ArrayList<>();
+        for (String value : raw) {
+            String candidate = value == null ? "base" : value.trim().toLowerCase(Locale.ROOT);
+            if (!"base".equals(candidate) && !SFGameId.isValid(candidate)) {
+                throw new IllegalArgumentException("Invalid rule parent: " + value);
+            }
+            if (normalizedMap.equals(candidate)) throw new IllegalArgumentException("A map cannot inherit itself");
+            if (!normalized.contains(candidate)) normalized.add(candidate);
         }
-        if (normalizedMap.equals(normalizedParent)) throw new IllegalArgumentException("A map cannot inherit itself");
+        if (normalized.isEmpty()) normalized.add("base");
         mutate(modeId, document -> {
             JsonObject maps = object(document, "maps", true);
-            if (!"base".equals(normalizedParent) && !maps.has(normalizedParent)) {
-                throw new IllegalArgumentException("Unknown rule parent map: " + normalizedParent);
+            for (String value : normalized) {
+                if (!"base".equals(value) && !maps.has(value)) {
+                    throw new IllegalArgumentException("Unknown rule parent map: " + value);
+                }
             }
             JsonObject scope = scope(maps, normalizedMap);
-            scope.addProperty("parent", normalizedParent);
+            putParents(scope, normalized);
         });
     }
 
-    public String parent(String modeId, String mapId) {
+    public List<String> parents(String modeId, String mapId) {
         if (mapLayout) {
             MapModeProfile profile = mapProfiles.get(modeId);
             Scope scope = profile == null ? null : profile.scopes().get(normalizeMap(mapId));
-            return scope == null ? "base" : scope.parent();
+            return scope == null ? List.of("base") : scope.parents();
         }
         Profile profile = profiles.get(modeId);
         Scope scope = profile == null ? null : profile.scopes().get(normalizeMap(mapId));
-        return scope == null ? "base" : scope.parent();
+        return scope == null ? List.of("base") : scope.parents();
     }
+
+    public String parent(String modeId, String mapId) {
+        return String.join(", ", parents(modeId, mapId));
+    }
+
     public List<String> referencesTo(String modeId, String mapId) {
-        String target = new MapParentRef(modeId, mapId).canonical();
         List<String> references = new ArrayList<>();
-        for (Map.Entry<String, MapModeProfile> mode : mapProfiles.entrySet()) {
+        if (mapLayout) {
+            String target = new MapParentRef(modeId, mapId).canonical();
+            for (Map.Entry<String, MapModeProfile> mode : mapProfiles.entrySet()) {
+                for (Scope scope : mode.getValue().scopes().values()) {
+                    if (scope.parents().contains(target)) references.add(mode.getKey() + "/" + scope.id());
+                }
+            }
+            return List.copyOf(references);
+        }
+        String target = normalizeMap(mapId);
+        for (Map.Entry<String, Profile> mode : profiles.entrySet()) {
             for (Scope scope : mode.getValue().scopes().values()) {
-                if (target.equals(scope.parent())) references.add(mode.getKey() + "/" + scope.id());
+                if (scope.parents().contains(target)) references.add(mode.getKey() + "/" + scope.id());
             }
         }
         return List.copyOf(references);
@@ -283,18 +325,11 @@ public final class RuleConfigRegistry {
         for (String id : ids) {
             Path path = mapPath(modeId, id);
             JsonObject document = readMapDocument(path, modeId, id, problems);
-            String rawParent = stringAny(document, "parent", modeId + "/base");
-            String parent;
-            try {
-                parent = MapParentRef.parse(rawParent, modeId).canonical();
-            } catch (IllegalArgumentException exception) {
-                problems.add(modeId + "/" + id + ": " + exception.getMessage());
-                parent = modeId + "/base";
-            }
+            List<String> parents = readMapParents(document, modeId, id, problems);
             JsonObject overrides = readObjectAny(document, "rules", modeId + "/" + id + "/rules", problems);
             MatchRules validation = new MatchRules(modeId);
             apply(overrides, validation, modeId, modeId + "/" + id + "/rules", problems);
-            scopes.put(id, new Scope(id, parent, overrides.deepCopy()));
+            scopes.put(id, new Scope(id, parents, overrides.deepCopy()));
         }
         return new MapModeProfile(base, Collections.unmodifiableMap(scopes), Map.of());
     }
@@ -333,7 +368,7 @@ public final class RuleConfigRegistry {
             JsonElement parsed = JsonParser.parseReader(reader);
             if (!parsed.isJsonObject()) throw new JsonParseException("root must be a JSON object");
             JsonObject document = parsed.getAsJsonObject();
-            if (!document.has("parent") && !document.has("Parent")) {
+            if (!hasParents(document)) {
                 document.addProperty("parent", new MapParentRef(modeId, "base").canonical());
                 writeDocument(path, document);
             }
@@ -344,49 +379,149 @@ public final class RuleConfigRegistry {
         }
     }
 
+    private List<String> readMapParents(JsonObject document, String modeId, String mapId, List<String> problems) {
+        String label = modeId + "/" + mapId;
+        List<String> result = new ArrayList<>();
+        List<String> rawParents = readParentStrings(document, label, problems);
+        if (rawParents.isEmpty()) rawParents.add(modeId + "/base");
+        String self = new MapParentRef(modeId, normalizeMap(mapId)).canonical();
+        for (String value : rawParents) {
+            try {
+                String canonical = MapParentRef.parse(value, modeId).canonical();
+                if (canonical.equals(self)) {
+                    problems.add(label + ": a map cannot inherit itself");
+                } else if (!result.contains(canonical)) {
+                    result.add(canonical);
+                }
+            } catch (IllegalArgumentException exception) {
+                problems.add(label + ": " + exception.getMessage());
+            }
+        }
+        if (result.isEmpty()) result.add(modeId + "/base");
+        return List.copyOf(result);
+    }
+
+    private static boolean hasParents(JsonObject document) {
+        return document.has("parent") || document.has("Parent")
+                || document.has("parents") || document.has("Parents");
+    }
+
+    private static List<String> readParentStrings(JsonObject document, String label, List<String> problems) {
+        List<String> values = new ArrayList<>();
+        boolean found = false;
+        for (String key : List.of("parents", "Parents")) {
+            if (!document.has(key)) continue;
+            found = true;
+            JsonElement element = document.get(key);
+            if (element.isJsonArray()) {
+                for (JsonElement entry : element.getAsJsonArray()) {
+                    if (entry.isJsonPrimitive() && entry.getAsJsonPrimitive().isString()) {
+                        values.add(entry.getAsString());
+                    } else {
+                        problems.add(label + ": invalid parent entry " + entry);
+                    }
+                }
+            } else if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+                values.add(element.getAsString());
+            } else {
+                problems.add(label + ": parents must be a string or string array");
+            }
+            break;
+        }
+        if (!found) {
+            for (String key : List.of("parent", "Parent")) {
+                if (!document.has(key)) continue;
+                JsonElement element = document.get(key);
+                if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+                    values.add(element.getAsString());
+                } else {
+                    problems.add(label + ": parent must be a string");
+                }
+                break;
+            }
+        }
+        return values;
+    }
+
+    private static void putParents(JsonObject document, List<String> parents) {
+        document.remove("parent");
+        document.remove("Parent");
+        document.remove("parents");
+        document.remove("Parents");
+        if (parents.size() == 1) {
+            document.addProperty("parent", parents.get(0));
+        } else {
+            JsonArray array = new JsonArray();
+            parents.forEach(array::add);
+            document.add("parents", array);
+        }
+    }
+
     private void validateMapParents(Map<String, MapModeProfile> profiles, List<String> problems) {
         for (Map.Entry<String, MapModeProfile> mode : profiles.entrySet()) {
             for (Scope scope : mode.getValue().scopes().values()) {
                 String key = mode.getKey() + "/" + scope.id();
-                MapParentRef parent;
-                try {
-                    parent = MapParentRef.parse(scope.parent(), mode.getKey());
-                } catch (IllegalArgumentException exception) {
-                    problems.add(key + ": " + exception.getMessage());
-                    continue;
-                }
-                if (!parent.isBase() && !profiles.getOrDefault(parent.modeId(),
-                        new MapModeProfile(new MatchRules(parent.modeId()), Map.of(), Map.of()))
-                        .scopes().containsKey(parent.mapId())) {
-                    problems.add(key + ": missing rule parent " + parent.canonical());
-                }
-                Set<String> visited = new LinkedHashSet<>();
-                String current = key;
-                while (current != null) {
-                    if (!visited.add(current)) {
-                        problems.add(key + ": rule inheritance cycle at " + current);
-                        break;
+                for (String rawParent : scope.parents()) {
+                    MapParentRef parent;
+                    try {
+                        parent = MapParentRef.parse(rawParent, mode.getKey());
+                    } catch (IllegalArgumentException exception) {
+                        problems.add(key + ": " + exception.getMessage());
+                        continue;
                     }
-                    String[] parts = current.split("/", 2);
-                    Scope currentScope = profiles.getOrDefault(parts[0],
-                            new MapModeProfile(new MatchRules(parts[0]), Map.of(), Map.of())).scopes().get(parts[1]);
-                    if (currentScope == null) break;
-                    MapParentRef next = MapParentRef.parse(currentScope.parent(), parts[0]);
-                    current = next.isBase() ? null : next.canonical();
+                    if (!parent.isBase() && !profiles.getOrDefault(parent.modeId(),
+                            new MapModeProfile(new MatchRules(parent.modeId()), Map.of(), Map.of()))
+                            .scopes().containsKey(parent.mapId())) {
+                        problems.add(key + ": missing rule parent " + parent.canonical());
+                    }
+                }
+                if (hasMapParentCycle(new MapParentRef(mode.getKey(), scope.id()), profiles,
+                        new LinkedHashSet<>())) {
+                    problems.add(key + ": rule inheritance cycle");
                 }
             }
         }
     }
 
+    private boolean hasMapParentCycle(MapParentRef ref, Map<String, MapModeProfile> profiles,
+                                      Set<String> path) {
+        if (!path.add(ref.canonical())) return true;
+        MapModeProfile profile = profiles.get(ref.modeId());
+        Scope scope = profile == null ? null : profile.scopes().get(ref.mapId());
+        boolean cycle = false;
+        if (scope != null) {
+            for (String rawParent : scope.parents()) {
+                try {
+                    MapParentRef parent = MapParentRef.parse(rawParent, ref.modeId());
+                    if (parent.isBase()) continue;
+                    MapModeProfile parentProfile = profiles.get(parent.modeId());
+                    if (parentProfile != null && parentProfile.scopes().containsKey(parent.mapId())
+                            && hasMapParentCycle(parent, profiles, path)) {
+                        cycle = true;
+                        break;
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Reported by the parent validation loop above.
+                }
+            }
+        }
+        path.remove(ref.canonical());
+        return cycle;
+    }
+
     private Map<String, MapModeProfile> resolveMapProfiles(Map<String, MapModeProfile> raw,
                                                            List<String> problems) {
-        Map<String, MatchRules> cache = new LinkedHashMap<>();
         Map<String, MapModeProfile> resolved = new LinkedHashMap<>();
         for (Map.Entry<String, MapModeProfile> mode : raw.entrySet()) {
             Map<String, MatchRules> effective = new LinkedHashMap<>();
             for (String mapId : mode.getValue().scopes().keySet()) {
-                effective.put(mapId, resolveMapRule(new MapParentRef(mode.getKey(), mapId), raw,
-                        cache, new LinkedHashSet<>(), problems));
+                List<RuleLayer> explicit = new ArrayList<>();
+                List<RuleLayer> bases = new ArrayList<>();
+                collectMapLayers(new MapParentRef(mode.getKey(), mapId), raw, explicit, bases,
+                        new LinkedHashSet<>(), problems);
+                MatchRules rules = new MatchRules(mode.getKey());
+                applyMapLayers(rules, mode.getKey(), explicit, bases, problems);
+                effective.put(mapId, rules);
             }
             resolved.put(mode.getKey(), new MapModeProfile(mode.getValue().base(), mode.getValue().scopes(),
                     Collections.unmodifiableMap(effective)));
@@ -394,42 +529,75 @@ public final class RuleConfigRegistry {
         return resolved;
     }
 
-    private MatchRules resolveMapRule(MapParentRef ref, Map<String, MapModeProfile> profiles,
-                                      Map<String, MatchRules> cache, Set<String> stack,
-                                      List<String> problems) {
-        MatchRules cached = cache.get(ref.canonical());
-        if (cached != null) return cached;
+    /**
+     * Collects inherited rule layers in priority order (highest first).
+     * Explicit map overrides from all parents come before base-document
+     * fallbacks, so a lower-priority parent's configured value still fills
+     * keys that higher-priority parents left at their base defaults.
+     */
+    private void collectMapLayers(MapParentRef ref, Map<String, MapModeProfile> profiles,
+                                  List<RuleLayer> explicit, List<RuleLayer> bases,
+                                  Set<String> path, List<String> problems) {
+        String key = ref.canonical();
+        if (!path.add(key)) {
+            problems.add("Rule inheritance cycle at " + key);
+            return;
+        }
         MapModeProfile profile = profiles.get(ref.modeId());
-        if (profile == null) return new MatchRules(ref.modeId());
-        if (ref.isBase()) return profile.base();
-        Scope scope = profile.scopes().get(ref.mapId());
-        if (scope == null || !stack.add(ref.canonical())) return new MatchRules(ref.modeId());
-        MapParentRef parent = MapParentRef.parse(scope.parent(), ref.modeId());
-        MatchRules parentRules = parent.isBase() ? profiles.get(parent.modeId()).base()
-                : resolveMapRule(parent, profiles, cache, stack, problems);
-        MatchRules result = inheritRules(parentRules, parent.modeId(), ref.modeId(), problems);
-        apply(scope.rules(), result, ref.modeId(), ref.canonical() + "/rules", problems);
-        stack.remove(ref.canonical());
-        cache.put(ref.canonical(), result);
-        return result;
+        if (ref.isBase()) {
+            if (profile != null) bases.add(new RuleLayer(ref.modeId(), ruleObject(ref.modeId(), profile.base())));
+            path.remove(key);
+            return;
+        }
+        Scope scope = profile == null ? null : profile.scopes().get(ref.mapId());
+        if (scope != null) {
+            explicit.add(new RuleLayer(ref.modeId(), scope.rules()));
+            for (String rawParent : scope.parents()) {
+                try {
+                    collectMapLayers(MapParentRef.parse(rawParent, ref.modeId()), profiles,
+                            explicit, bases, path, problems);
+                } catch (IllegalArgumentException exception) {
+                    problems.add(key + ": " + exception.getMessage());
+                }
+            }
+        }
+        path.remove(key);
     }
 
-    private MatchRules inheritRules(MatchRules parent, String parentMode, String childMode,
-                                    List<String> problems) {
+    private void applyMapLayers(MatchRules result, String targetMode,
+                                List<RuleLayer> explicit, List<RuleLayer> bases, List<String> problems) {
+        for (int i = bases.size() - 1; i >= 0; i--) {
+            applyMapLayer(result, targetMode, bases.get(i), problems);
+        }
+        for (int i = explicit.size() - 1; i >= 0; i--) {
+            applyMapLayer(result, targetMode, explicit.get(i), problems);
+        }
+    }
+
+    private void applyMapLayer(MatchRules target, String targetMode, RuleLayer layer, List<String> problems) {
+        Set<String> allowedTarget = allowed(targetMode);
+        JsonObject filtered = new JsonObject();
+        for (Map.Entry<String, JsonElement> entry : layer.rules().entrySet()) {
+            if (allowedTarget.contains(entry.getKey())) {
+                filtered.add(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+        apply(filtered, target, targetMode, layer.modeId() + "/rules", problems);
+    }
+
+    private MatchRules resolveInheritedRules(String childMode, List<MapParentRef> parents,
+                                             Map<String, MapModeProfile> profiles, List<String> problems) {
+        List<RuleLayer> explicit = new ArrayList<>();
+        List<RuleLayer> bases = new ArrayList<>();
+        for (MapParentRef parent : parents) {
+            collectMapLayers(parent, profiles, explicit, bases, new LinkedHashSet<>(), problems);
+        }
         MatchRules result = new MatchRules(childMode);
-        JsonObject compatible = ruleObject(parentMode, parent);
-        compatible.entrySet().removeIf(entry -> !allowed(childMode).contains(entry.getKey()));
-        apply(compatible, result, childMode, parentMode + "/inherited", problems);
+        applyMapLayers(result, childMode, explicit, bases, problems);
         return result;
     }
 
-
-    private void setMapParent(String modeId, String mapId, MapParentRef parent) {
-        MatchRules current = rules(modeId, mapId, new MatchRules(modeId));
-        MatchRules parentRules = rules(parent.modeId(), parent.mapId(), new MatchRules(parent.modeId()));
-        List<String> problems = new ArrayList<>();
-        MatchRules inherited = inheritRules(parentRules, parent.modeId(), modeId, problems);
-        if (!problems.isEmpty()) throw new IllegalArgumentException(String.join("; ", problems));
+    private JsonObject ruleDiff(String modeId, MatchRules current, MatchRules inherited) {
         JsonObject currentObject = ruleObject(modeId, current);
         JsonObject inheritedObject = ruleObject(modeId, inherited);
         JsonObject overrides = new JsonObject();
@@ -438,10 +606,7 @@ public final class RuleConfigRegistry {
                 overrides.add(entry.getKey(), entry.getValue().deepCopy());
             }
         }
-        mutateMap(modeId, mapId, document -> {
-            document.addProperty("parent", parent.canonical());
-            document.add("rules", overrides);
-        });
+        return overrides;
     }
 
     private synchronized void mutateMap(String modeId, String mapId,
@@ -556,15 +721,22 @@ public final class RuleConfigRegistry {
             if (!SFGameId.isValid(id)) { problems.add(modeId + "/maps: invalid map id " + entry.getKey()); continue; }
             if (!entry.getValue().isJsonObject()) { problems.add(modeId + "/maps." + id + " must be an object"); continue; }
             JsonObject raw = entry.getValue().getAsJsonObject();
-            String parent = string(raw, "parent", "base").toLowerCase(Locale.ROOT);
-            if (!"base".equals(parent) && !SFGameId.isValid(parent)) {
-                problems.add(modeId + "/maps." + id + ": invalid parent " + parent);
-                parent = "base";
+            List<String> rawParents = readParentStrings(raw, modeId + "/maps." + id, problems);
+            if (rawParents.isEmpty()) rawParents.add("base");
+            List<String> parents = new ArrayList<>();
+            for (String value : rawParents) {
+                String parent = value == null ? "base" : value.trim().toLowerCase(Locale.ROOT);
+                if (!"base".equals(parent) && !SFGameId.isValid(parent)) {
+                    problems.add(modeId + "/maps." + id + ": invalid parent " + value);
+                    continue;
+                }
+                if (!parents.contains(parent)) parents.add(parent);
             }
+            if (parents.isEmpty()) parents.add("base");
             JsonObject overrides = readObject(raw, "rules", modeId + "/maps." + id + "/rules", problems);
             MatchRules validation = base.copy();
             apply(overrides, validation, modeId, modeId + "/maps." + id + "/rules", problems);
-            scopes.put(id, new Scope(id, parent, overrides.deepCopy()));
+            scopes.put(id, new Scope(id, List.copyOf(parents), overrides.deepCopy()));
         }
         validateParents(modeId, scopes, problems);
         if (problems.size() != initialErrors) return null;
@@ -581,30 +753,62 @@ public final class RuleConfigRegistry {
         if (cached != null) return cached;
         Scope scope = scopes.get(id);
         if (scope == null) return base;
-        if (!stack.add(id)) { problems.add(modeId + ": rule inheritance cycle at " + id); return base; }
-        MatchRules result = "base".equals(scope.parent()) ? base.copy()
-                : resolve(scope.parent(), modeId, base, scopes, resolved, stack, problems).copy();
-        apply(scope.rules(), result, modeId, modeId + "/maps." + id + "/rules", problems);
-        stack.remove(id);
+        List<RuleLayer> layers = new ArrayList<>();
+        collectLegacyLayers(id, modeId, scopes, layers, new LinkedHashSet<>(), problems);
+        MatchRules result = base.copy();
+        for (int i = layers.size() - 1; i >= 0; i--) {
+            apply(layers.get(i).rules(), result, modeId, modeId + "/maps." + id + "/rules", problems);
+        }
         resolved.put(id, result);
         return result;
     }
 
-    private void validateParents(String modeId, Map<String, Scope> scopes, List<String> problems) {
-        for (Scope scope : scopes.values()) {
-            if (!"base".equals(scope.parent()) && !scopes.containsKey(scope.parent())) {
-                problems.add(modeId + "/maps." + scope.id() + ": missing parent " + scope.parent());
-            }
-            Set<String> visited = new LinkedHashSet<>();
-            Scope current = scope;
-            while (current != null && !"base".equals(current.parent())) {
-                if (!visited.add(current.id())) {
-                    problems.add(modeId + ": rule inheritance cycle at " + current.id());
-                    break;
+    private void collectLegacyLayers(String id, String modeId, Map<String, Scope> scopes,
+                                     List<RuleLayer> layers, Set<String> path, List<String> problems) {
+        if (!path.add(id)) {
+            problems.add(modeId + ": rule inheritance cycle at " + id);
+            return;
+        }
+        Scope scope = scopes.get(id);
+        if (scope != null) {
+            layers.add(new RuleLayer(modeId, scope.rules()));
+            for (String parent : scope.parents()) {
+                if (!"base".equals(parent)) {
+                    collectLegacyLayers(parent, modeId, scopes, layers, path, problems);
                 }
-                current = scopes.get(current.parent());
             }
         }
+        path.remove(id);
+    }
+
+    private void validateParents(String modeId, Map<String, Scope> scopes, List<String> problems) {
+        for (Scope scope : scopes.values()) {
+            for (String parent : scope.parents()) {
+                if (!"base".equals(parent) && !scopes.containsKey(parent)) {
+                    problems.add(modeId + "/maps." + scope.id() + ": missing parent " + parent);
+                }
+            }
+            if (hasLegacyCycle(scope.id(), scopes, new LinkedHashSet<>())) {
+                problems.add(modeId + ": rule inheritance cycle at " + scope.id());
+            }
+        }
+    }
+
+    private boolean hasLegacyCycle(String id, Map<String, Scope> scopes, Set<String> path) {
+        if (!path.add(id)) return true;
+        Scope scope = scopes.get(id);
+        boolean cycle = false;
+        if (scope != null) {
+            for (String parent : scope.parents()) {
+                if (!"base".equals(parent) && scopes.containsKey(parent)
+                        && hasLegacyCycle(parent, scopes, path)) {
+                    cycle = true;
+                    break;
+                }
+            }
+        }
+        path.remove(id);
+        return cycle;
     }
 
     private void apply(JsonObject source, MatchRules rules, String modeId, String label, List<String> problems) {
@@ -742,7 +946,8 @@ public final class RuleConfigRegistry {
         return throwable.getMessage() == null ? throwable.getClass().getSimpleName() : throwable.getMessage();
     }
 
-    private record Scope(String id, String parent, JsonObject rules) { }
+    private record Scope(String id, List<String> parents, JsonObject rules) { }
+    private record RuleLayer(String modeId, JsonObject rules) { }
     private record MapModeProfile(MatchRules base, Map<String, Scope> scopes,
                                   Map<String, MatchRules> effective) { }
     private record Profile(JsonObject document, MatchRules base, Map<String, Scope> scopes,

@@ -33,6 +33,8 @@ public final class DeployableBeaconEntity extends Display.BlockDisplay {
             DeployableBeaconEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> MAX_HEALTH = SynchedEntityData.defineId(
             DeployableBeaconEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<String> TEAM = SynchedEntityData.defineId(
+            DeployableBeaconEntity.class, EntityDataSerializers.STRING);
 
     public DeployableBeaconEntity(EntityType<? extends DeployableBeaconEntity> type, Level level) {
         super(type, level);
@@ -47,6 +49,7 @@ public final class DeployableBeaconEntity extends Display.BlockDisplay {
         super.defineSynchedData();
         entityData.define(HEALTH, 0.0F);
         entityData.define(MAX_HEALTH, 0.0F);
+        entityData.define(TEAM, TeamSide.NONE.id());
     }
 
     public float getHealth() { return entityData.get(HEALTH); }
@@ -94,7 +97,7 @@ public final class DeployableBeaconEntity extends Display.BlockDisplay {
         if (tag.contains(MAX_HEALTH_TAG)) entityData.set(MAX_HEALTH, Math.max(0.0F, tag.getFloat(MAX_HEALTH_TAG)));
         if (tag.contains(HEALTH_TAG)) entityData.set(HEALTH,
                 BeaconHealth.clamp(tag.getFloat(HEALTH_TAG), getMaxHealth()));
-        if (tag.contains(TEAM_TAG)) getPersistentData().putString(TEAM_TAG, tag.getString(TEAM_TAG));
+        if (tag.contains(TEAM_TAG)) team(TeamSide.fromId(tag.getString(TEAM_TAG)));
         if (tag.hasUUID(OWNER_TAG)) getPersistentData().putUUID(OWNER_TAG, tag.getUUID(OWNER_TAG));
         addTag(BEACON_TAG);
     }
@@ -111,11 +114,14 @@ public final class DeployableBeaconEntity extends Display.BlockDisplay {
     }
 
     public void team(TeamSide side) {
-        getPersistentData().putString(TEAM_TAG, side.id());
+        TeamSide resolved = side == null ? TeamSide.NONE : side;
+        entityData.set(TEAM, resolved.id());
+        getPersistentData().putString(TEAM_TAG, resolved.id());
     }
 
     public TeamSide team() {
-        return TeamSide.fromId(getPersistentData().getString(TEAM_TAG));
+        TeamSide synced = TeamSide.fromId(entityData.get(TEAM));
+        return synced != TeamSide.NONE ? synced : TeamSide.fromId(getPersistentData().getString(TEAM_TAG));
     }
 
     public void ownerUuid(@Nullable UUID owner) {

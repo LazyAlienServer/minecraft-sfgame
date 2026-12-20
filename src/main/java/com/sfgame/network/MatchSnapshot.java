@@ -1,5 +1,6 @@
 package com.sfgame.network;
 
+import com.sfgame.data.ArenaPosition;
 import com.sfgame.game.MatchPhase;
 import com.sfgame.game.TeamSide;
 import net.minecraft.network.FriendlyByteBuf;
@@ -24,7 +25,8 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
                             List<RespawnOption> respawnOptions, String ctfVariant, String ctfCarrierRestriction,
                             boolean economyEnabled, int currency, boolean devMode,
                             List<CtfFlagView> ctfFlags, List<ShopView> shopItems,
-                            List<SupplyView> supplyItems, List<DevRegion> devRegions) {
+                            List<SupplyView> supplyItems, List<DevRegion> devRegions,
+                            ArenaPosition selectionFirst, ArenaPosition selectionSecond) {
     public record ClassView(String id, String name, String description, String icon, String iconRender,
                             String iconTexture, String gunId, double health, double speed, int reserveAmmo) {
         void encode(FriendlyByteBuf buffer) {
@@ -43,12 +45,22 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         static CaptainCandidate decode(FriendlyByteBuf buffer) { return new CaptainCandidate(buffer.readUtf(), buffer.readUtf()); }
     }
 
-    public record RespawnOption(String id, String type, String targetName) {
+    public record RespawnOption(String id, String type, String targetName, String targetUuid,
+                                String previewTexture) {
+        public RespawnOption(String id, String type, String targetName) {
+            this(id, type, targetName, "", "");
+        }
+        public RespawnOption(String id, String type, String targetName, String targetUuid) {
+            this(id, type, targetName, targetUuid, "");
+        }
         void encode(FriendlyByteBuf buffer) {
             buffer.writeUtf(id, 64); buffer.writeUtf(type, 16); buffer.writeUtf(targetName, 64);
+            buffer.writeUtf(targetUuid == null ? "" : targetUuid, 36);
+            buffer.writeUtf(previewTexture == null ? "" : previewTexture, 256);
         }
         static RespawnOption decode(FriendlyByteBuf buffer) {
-            return new RespawnOption(buffer.readUtf(64), buffer.readUtf(16), buffer.readUtf(64));
+            return new RespawnOption(buffer.readUtf(64), buffer.readUtf(16), buffer.readUtf(64),
+                    buffer.readUtf(36), buffer.readUtf(256));
         }
     }
 
@@ -68,17 +80,55 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         void encode(FriendlyByteBuf buffer) { buffer.writeUtf(id); buffer.writeUtf(name); buffer.writeUtf(icon); buffer.writeVarInt(price); }
         static ShopView decode(FriendlyByteBuf buffer) { return new ShopView(buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readVarInt()); }
     }
-    /** Axis-aligned debug box shown by the client while dev mode is enabled. */
+    /**
+     * Axis-aligned debug box shown by the client while dev mode is enabled.
+     * Semantic fields stay structured so the client can localize default/F3
+     * labels without parsing server-side strings.
+     */
     public record DevRegion(double minX, double minY, double minZ,
-                            double maxX, double maxY, double maxZ, int color) {
+                            double maxX, double maxY, double maxZ, int color,
+                            String kind, TeamSide team, String sectorId, String pointId,
+                            String slot, int index, int count, String key, String dimension) {
+        public static final String KIND_UNKNOWN = "unknown";
+
+        public DevRegion(double minX, double minY, double minZ,
+                         double maxX, double maxY, double maxZ, int color) {
+            this(minX, minY, minZ, maxX, maxY, maxZ, color, KIND_UNKNOWN, TeamSide.NONE,
+                    "", "", "", 0, 0, "", "");
+        }
+
+        public DevRegion {
+            kind = kind == null || kind.isBlank() ? KIND_UNKNOWN : kind;
+            team = team == null ? TeamSide.NONE : team;
+            sectorId = sectorId == null ? "" : sectorId;
+            pointId = pointId == null ? "" : pointId;
+            slot = slot == null ? "" : slot;
+            key = key == null ? "" : key;
+            dimension = dimension == null ? "" : dimension;
+        }
+
+        public boolean hasOrdinal() { return index > 0 && count > 1; }
+
         void encode(FriendlyByteBuf buffer) {
             buffer.writeDouble(minX); buffer.writeDouble(minY); buffer.writeDouble(minZ);
             buffer.writeDouble(maxX); buffer.writeDouble(maxY); buffer.writeDouble(maxZ);
             buffer.writeVarInt(color);
+            buffer.writeUtf(kind, 48);
+            buffer.writeEnum(team);
+            buffer.writeUtf(sectorId, 64);
+            buffer.writeUtf(pointId, 64);
+            buffer.writeUtf(slot, 24);
+            buffer.writeVarInt(index);
+            buffer.writeVarInt(count);
+            buffer.writeUtf(key, 160);
+            buffer.writeUtf(dimension, 128);
         }
         static DevRegion decode(FriendlyByteBuf buffer) {
             return new DevRegion(buffer.readDouble(), buffer.readDouble(), buffer.readDouble(),
-                    buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readVarInt());
+                    buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readVarInt(),
+                    buffer.readUtf(48), buffer.readEnum(TeamSide.class), buffer.readUtf(64),
+                    buffer.readUtf(64), buffer.readUtf(24), buffer.readVarInt(), buffer.readVarInt(),
+                    buffer.readUtf(160), buffer.readUtf(128));
         }
     }
 
@@ -133,6 +183,8 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         buffer.writeVarInt(shopItems.size()); shopItems.forEach(item -> item.encode(buffer));
         buffer.writeVarInt(supplyItems.size()); supplyItems.forEach(item -> item.encode(buffer));
         buffer.writeVarInt(devRegions.size()); devRegions.forEach(region -> region.encode(buffer));
+        writeNullablePosition(buffer, selectionFirst);
+        writeNullablePosition(buffer, selectionSecond);
     }
 
     public static MatchSnapshot decode(FriendlyByteBuf buffer) {
@@ -174,6 +226,8 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
         for (int i = 0; i < supplyCount; i++) supplyItems.add(SupplyView.decode(buffer));
         int devCount = buffer.readVarInt(); List<DevRegion> devRegions = new ArrayList<>(devCount);
         for (int i = 0; i < devCount; i++) devRegions.add(DevRegion.decode(buffer));
+        ArenaPosition selectionFirst = readNullablePosition(buffer);
+        ArenaPosition selectionSecond = readNullablePosition(buffer);
         return new MatchSnapshot(modeId, mapName, phase, side, redScore, blueScore, yellowScore, greenScore, scoreLimit, remaining,
                 showUnlimitedTime, redPlayers, bluePlayers, yellowPlayers, greenPlayers, current, pending,
                 participating, queued, classes, variant, attacker, defender, tickets, showUnlimitedTickets,
@@ -181,7 +235,25 @@ public record MatchSnapshot(String modeId, String mapName, MatchPhase phase, Tea
                 isCaptain, currentCaptain, pendingCaptain, captainClasses, List.copyOf(candidates),
                 anchorCaptainId, anchorCaptainName, anchorElection, isAnchorCaptain, List.copyOf(anchorCandidates),
                 awaitingRespawn, List.copyOf(options), ctfVariant, ctfRestriction, economyEnabled, currency, devMode,
-                List.copyOf(ctfFlags), List.copyOf(shopItems), List.copyOf(supplyItems), List.copyOf(devRegions));
+                List.copyOf(ctfFlags), List.copyOf(shopItems), List.copyOf(supplyItems), List.copyOf(devRegions),
+                selectionFirst, selectionSecond);
+    }
+
+    private static void writeNullablePosition(FriendlyByteBuf buffer, ArenaPosition position) {
+        buffer.writeBoolean(position != null);
+        if (position == null) return;
+        buffer.writeUtf(position.dimension(), 256);
+        buffer.writeDouble(position.x());
+        buffer.writeDouble(position.y());
+        buffer.writeDouble(position.z());
+        buffer.writeFloat(position.yaw());
+        buffer.writeFloat(position.pitch());
+    }
+
+    private static ArenaPosition readNullablePosition(FriendlyByteBuf buffer) {
+        if (!buffer.readBoolean()) return null;
+        return new ArenaPosition(buffer.readUtf(256), buffer.readDouble(), buffer.readDouble(),
+                buffer.readDouble(), buffer.readFloat(), buffer.readFloat());
     }
 
     private static void writeNullable(FriendlyByteBuf buffer, String value) {

@@ -162,6 +162,16 @@ public final class SFGameSavedData extends SavedData {
     @Nullable public ArenaPosition defaultLobby() { return defaultLobby; }
     @Nullable public ArenaPosition localLobby() { return activeMap() == null ? null : activeMap().lobby(); }
     public java.util.List<ArenaPosition> spawns(TeamSide side) { return activeMap() == null ? java.util.List.of() : activeMap().spawns(side); }
+    public java.util.List<SpawnTarget> spawnTargets(TeamSide side) {
+        return activeMap() == null ? java.util.List.of() : activeMap().spawnTargets(side);
+    }
+    public void addSpawnTarget(TeamSide side, SpawnTarget target) { activeMapRequired().addSpawnTarget(side, target); setDirty(); }
+    public boolean removeSpawnTarget(TeamSide side, int index) {
+        boolean changed = activeMapRequired().removeSpawnTarget(side, index);
+        if (changed) setDirty();
+        return changed;
+    }
+    public void clearSpawnTargets(TeamSide side) { activeMapRequired().clearSpawnTargets(side); setDirty(); }
     public java.util.List<TeamSide> enabledTeams() {
         if (activeMap() == null) return java.util.List.of();
         return GameModeRegistry.BREAKTHROUGH.equals(selectedMode)
@@ -173,10 +183,10 @@ public final class SFGameSavedData extends SavedData {
     public java.util.List<BoxCaptureRegion> spawnRegions(TeamSide side) {
         return activeMap() == null ? java.util.List.of() : activeMap().spawnRegions(side);
     }
-    @Nullable public BoxCaptureRegion randomSpawnRegion(TeamSide side) {
+    @Nullable public CaptureRegion randomSpawnRegion(TeamSide side) {
         return activeMap() == null ? null : activeMap().randomSpawnRegion(side);
     }
-    public void addSpawnRegion(TeamSide side, BoxCaptureRegion region) { activeMapRequired().addSpawnRegion(side, region); setDirty(); }
+    public void addSpawnRegion(TeamSide side, CaptureRegion region) { activeMapRequired().addSpawnRegion(side, region); setDirty(); }
     public boolean removeSpawnRegion(TeamSide side, int index) {
         boolean changed = activeMapRequired().removeSpawnRegion(side, index);
         if (changed) setDirty();

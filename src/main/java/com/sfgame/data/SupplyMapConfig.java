@@ -103,9 +103,7 @@ public final class SupplyMapConfig {
 
     private static boolean eventMatchesMode(String event, String modeId) {
         return switch (event) {
-            case SupplyTriggerDefinition.MATCH_TIME -> GameModeRegistry.BREAKTHROUGH.equals(modeId)
-                    || GameModeRegistry.CAPTURE_THE_FLAG.equals(modeId)
-                    || GameModeRegistry.DOMINATION.equals(modeId);
+            case SupplyTriggerDefinition.MATCH_TIME -> GameModeRegistry.get(modeId).isPresent();
             case SupplyTriggerDefinition.BREAKTHROUGH_STAGE, SupplyTriggerDefinition.BREAKTHROUGH_SECTOR ->
                     GameModeRegistry.BREAKTHROUGH.equals(modeId);
             case SupplyTriggerDefinition.CTF_CAPTURE -> GameModeRegistry.CAPTURE_THE_FLAG.equals(modeId);

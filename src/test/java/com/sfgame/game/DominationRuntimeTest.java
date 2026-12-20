@@ -26,14 +26,14 @@ final class DominationRuntimeTest {
         var score = (net.minecraft.network.chat.contents.TranslatableContents)
                 DominationRuntime.bossBarName(rules, "a").getContents();
         assertEquals("sfgame.point.bossbar.score", score.getKey());
-        assertArrayEquals(new Object[]{"A", 1000}, score.getArgs());
+        assertArrayEquals(new Object[]{"a", 1000}, score.getArgs());
 
         rules.captureTimeSeconds(10);
         rules.dominationBossBar(DominationBossBar.TIME);
         var time = (net.minecraft.network.chat.contents.TranslatableContents)
                 DominationRuntime.bossBarName(rules, "a").getContents();
         assertEquals("sfgame.point.bossbar.time", time.getKey());
-        assertArrayEquals(new Object[]{"A", "00:10"}, time.getArgs());
+        assertArrayEquals(new Object[]{"a", "00:10"}, time.getArgs());
     }
 
     @Test

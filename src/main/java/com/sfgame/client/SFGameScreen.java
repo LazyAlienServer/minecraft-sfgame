@@ -20,13 +20,13 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 public final class SFGameScreen extends Screen {
     static final int CONTENT_TOP = 64;
@@ -39,6 +39,9 @@ public final class SFGameScreen extends Screen {
     private static final int VOTE_ROW_HEIGHT = 26;
     private static final int VOTE_ABSTAIN_HEIGHT = 22;
     private static final int VOTE_SECTION_GAP = 6;
+    private static final int RESPAWN_CARD_WIDTH = 136;
+    private static final int RESPAWN_CARD_HEIGHT = 32;
+    private static final int RESPAWN_CARD_GAP = 4;
 
     private boolean rebuilding;
     private int classScrollOffset;
@@ -70,6 +73,11 @@ public final class SFGameScreen extends Screen {
     private int cardStripLeft;
     private int cardStripRight;
     private final List<TallCardButton> tallCards = new ArrayList<>();
+    private TeamSide voteSide = TeamSide.NONE;
+    private String captainVoteSelection;
+    private boolean captainVoteAbstain;
+    private String anchorVoteSelection;
+    private boolean anchorVoteAbstain;
 
     public SFGameScreen() {
         super(Component.translatable("sfgame.menu.title"));
@@ -106,6 +114,21 @@ public final class SFGameScreen extends Screen {
             contentScrollOffset = 0;
             classScrollOffset = 0;
         }
+        if (snapshot.side() != voteSide) {
+            voteSide = snapshot.side();
+            captainVoteSelection = null;
+            captainVoteAbstain = false;
+            anchorVoteSelection = null;
+            anchorVoteAbstain = false;
+        }
+        if (snapshot.electionSeconds() <= 0) {
+            captainVoteSelection = null;
+            captainVoteAbstain = false;
+        }
+        if (snapshot.anchorElectionSeconds() <= 0) {
+            anchorVoteSelection = null;
+            anchorVoteAbstain = false;
+        }
         if (ClientAdminState.snapshot() != null) {
             addRenderableWidget(new DarkButton(width - 88, 6, 72, 20,
                     Component.translatable("sfgame.admin.open"),
@@ -130,7 +153,7 @@ public final class SFGameScreen extends Screen {
         int prefixHeight = 0;
         if (showJoin || showLeave) prefixHeight += 34;
         if (snapshot.awaitingRespawnSelection()) {
-            prefixHeight += 16 + ((snapshot.respawnOptions().size() + 1) / 2) * 26 + 12;
+            prefixHeight += respawnSectionHeight(snapshot.respawnOptions().size());
         }
         if (showElection) {
             prefixHeight += voteSectionHeight(snapshot.captainCandidates().size());
@@ -167,17 +190,20 @@ public final class SFGameScreen extends Screen {
             int beaconCount = (int) snapshot.respawnOptions().stream()
                     .filter(option -> "beacon".equals(option.type())).count();
             int beaconNumber = 0;
+            int gridLeft = center - respawnGridWidth() / 2;
+            int rowStep = RESPAWN_CARD_HEIGHT + RESPAWN_CARD_GAP;
             for (int i = 0; i < snapshot.respawnOptions().size(); i++) {
                 MatchSnapshot.RespawnOption option = snapshot.respawnOptions().get(i);
                 if ("beacon".equals(option.type())) beaconNumber++;
-                Component label = respawnLabel(option, beaconNumber, beaconCount);
                 int column = i % 2;
                 int row = i / 2;
-                addBodyWidget(new DarkButton(center - 150 + column * 152,
-                        contentToScreen(contentY + row * 26), 148, 22, label,
-                        button -> action(ClientActionPacket.Action.SELECT_RESPAWN, option.id())));
+                RespawnOptionButton card = new RespawnOptionButton(
+                        gridLeft + column * (RESPAWN_CARD_WIDTH + RESPAWN_CARD_GAP),
+                        contentToScreen(contentY + row * rowStep), option, beaconNumber, beaconCount,
+                        button -> action(ClientActionPacket.Action.SELECT_RESPAWN, option.id()));
+                addBodyWidget(card);
             }
-            contentY += ((snapshot.respawnOptions().size() + 1) / 2) * 26 + 12;
+            contentY += respawnCardsHeight(snapshot.respawnOptions().size());
         }
 
         if (showElection) {
@@ -188,14 +214,23 @@ public final class SFGameScreen extends Screen {
                 MatchSnapshot.CaptainCandidate candidate = snapshot.captainCandidates().get(i);
                 int column = i % 2;
                 int row = i / 2;
-                addBodyWidget(new DarkButton(center - 150 + column * 152,
-                        contentToScreen(contentY + row * 26), 148, 22, Component.literal(candidate.name()),
-                        button -> action(ClientActionPacket.Action.CAPTAIN_VOTE, candidate.uuid())));
+                boolean selected = !captainVoteAbstain && candidate.uuid().equals(captainVoteSelection);
+                addBodyWidget(new VoteCandidateButton(center - 150 + column * 152,
+                        contentToScreen(contentY + row * 26), 148, 22, candidate, selected,
+                        button -> {
+                            captainVoteSelection = candidate.uuid();
+                            captainVoteAbstain = false;
+                            action(ClientActionPacket.Action.CAPTAIN_VOTE, candidate.uuid());
+                        }));
             }
             contentY += ((snapshot.captainCandidates().size() + 1) / 2) * VOTE_ROW_HEIGHT;
-            addBodyWidget(new DarkButton(center - 75, contentToScreen(contentY), 150, VOTE_ABSTAIN_HEIGHT,
-                    Component.translatable("sfgame.menu.captain.abstain"),
-                    button -> action(ClientActionPacket.Action.CAPTAIN_ABSTAIN, "")));
+            addBodyWidget(new VoteAbstainButton(center - 75, contentToScreen(contentY), 150, VOTE_ABSTAIN_HEIGHT,
+                    captainVoteAbstain,
+                    button -> {
+                        captainVoteAbstain = true;
+                        captainVoteSelection = null;
+                        action(ClientActionPacket.Action.CAPTAIN_ABSTAIN, "");
+                    }));
             contentY += VOTE_ABSTAIN_HEIGHT + VOTE_SECTION_GAP;
         }
         if (showAnchorElection) {
@@ -206,14 +241,23 @@ public final class SFGameScreen extends Screen {
                 MatchSnapshot.CaptainCandidate candidate = snapshot.anchorCaptainCandidates().get(i);
                 int column = i % 2;
                 int row = i / 2;
-                addBodyWidget(new DarkButton(center - 150 + column * 152,
-                        contentToScreen(contentY + row * 26), 148, 22, Component.literal(candidate.name()),
-                        button -> action(ClientActionPacket.Action.CAPTAIN_VOTE, candidate.uuid())));
+                boolean selected = !anchorVoteAbstain && candidate.uuid().equals(anchorVoteSelection);
+                addBodyWidget(new VoteCandidateButton(center - 150 + column * 152,
+                        contentToScreen(contentY + row * 26), 148, 22, candidate, selected,
+                        button -> {
+                            anchorVoteSelection = candidate.uuid();
+                            anchorVoteAbstain = false;
+                            action(ClientActionPacket.Action.CAPTAIN_VOTE, candidate.uuid());
+                        }));
             }
             contentY += ((snapshot.anchorCaptainCandidates().size() + 1) / 2) * VOTE_ROW_HEIGHT;
-            addBodyWidget(new DarkButton(center - 75, contentToScreen(contentY), 150, VOTE_ABSTAIN_HEIGHT,
-                    Component.translatable("sfgame.anchor_captain.abstain"),
-                    button -> action(ClientActionPacket.Action.CAPTAIN_ABSTAIN, "")));
+            addBodyWidget(new VoteAbstainButton(center - 75, contentToScreen(contentY), 150, VOTE_ABSTAIN_HEIGHT,
+                    anchorVoteAbstain,
+                    button -> {
+                        anchorVoteAbstain = true;
+                        anchorVoteSelection = null;
+                        action(ClientActionPacket.Action.CAPTAIN_ABSTAIN, "");
+                    }));
             contentY += VOTE_ABSTAIN_HEIGHT + VOTE_SECTION_GAP;
         }
 
@@ -250,6 +294,18 @@ public final class SFGameScreen extends Screen {
     static int voteSectionHeight(int candidates) {
         int rows = (candidates + 1) / 2;
         return 16 + rows * VOTE_ROW_HEIGHT + VOTE_ABSTAIN_HEIGHT + VOTE_SECTION_GAP;
+    }
+
+    private static int respawnGridWidth() {
+        return RESPAWN_CARD_WIDTH * 2 + RESPAWN_CARD_GAP;
+    }
+
+    static int respawnSectionHeight(int options) {
+        return 16 + respawnCardsHeight(options);
+    }
+
+    private static int respawnCardsHeight(int options) {
+        return ((options + 1) / 2) * (RESPAWN_CARD_HEIGHT + RESPAWN_CARD_GAP) + 12;
     }
 
     static BodyLayout layoutBody(int width, int prefixHeight, int supplyCount, int shopCount) {
@@ -402,8 +458,7 @@ public final class SFGameScreen extends Screen {
             case "beacon" -> beaconCount > 1
                     ? Component.translatable("sfgame.respawn.beacon_numbered", beaconNumber)
                     : Component.translatable("item.sfgame.respawn_beacon");
-            case "point" -> Component.translatable("sfgame.respawn.point",
-                    option.targetName().toUpperCase(Locale.ROOT));
+            case "point" -> Component.translatable("sfgame.respawn.point", option.targetName());
             default -> Component.literal(option.targetName());
         };
     }
@@ -530,101 +585,179 @@ public final class SFGameScreen extends Screen {
         ScrollbarGeometry scrollbar = contentScrollbar(width, height, contentHeight, contentScrollOffset);
         if (scrollbar == null) return;
         graphics.fill(scrollbar.trackX(), scrollbar.top(), scrollbar.trackX() + 2,
-                scrollbar.bottom(), 0xFF33363B);
+                scrollbar.bottom(), 0xFF182231);
         graphics.fill(scrollbar.thumbX(), scrollbar.thumbTop(), scrollbar.thumbX() + 4,
-                scrollbar.thumbBottom(), 0xFFBBBBBB);
+                scrollbar.thumbBottom(), SFGameUi.ACCENT);
         String progress = scrollbar.percent() + "%";
-        Component progressText = SFGameText.colored("sfgame.ui.muted", progress);
-        graphics.drawString(font, progressText,
-                Math.max(0, scrollbar.thumbX() - font.width(progressText) - 4),
-                scrollbar.top(), SFGameText.colorOf(progressText), false);
+        graphics.drawString(font, progress,
+                Math.max(0, scrollbar.thumbX() - font.width(progress) - 5),
+                scrollbar.top(), SFGameUi.MUTED, false);
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
-        Component screenTitle = SFGameText.colored("sfgame.ui.text", title);
-        graphics.drawCenteredString(font, screenTitle, width / 2, 20, SFGameText.colorOf(screenTitle));
         MatchSnapshot snapshot = ClientMatchState.snapshot();
-        if (snapshot != null) {
-            boolean breakthrough = "breakthrough".equals(snapshot.modeId());
-            boolean ctf = "ctf".equals(snapshot.modeId());
-            String scores = breakthrough
-                    ? "ATTACK " + snapshot.attacker().id().toUpperCase(Locale.ROOT)
-                    + " · DEFEND " + snapshot.defender().id().toUpperCase(Locale.ROOT)
-                    + " · TICKETS " + snapshot.attackerTickets()
-                    + " · ROUND " + snapshot.attackRoundsRemaining()
-                    : ctf ? "CTF " + (snapshot.ctfVariant() == null ? "" : snapshot.ctfVariant().toUpperCase(Locale.ROOT))
-                    + " · " + TeamSide.PLAYABLE.stream().filter(team -> snapshot.players(team) > 0)
-                    .map(team -> team.id().toUpperCase(Locale.ROOT) + " " + snapshot.score(team))
-                    .collect(java.util.stream.Collectors.joining("  ·  "))
-                    : TeamSide.PLAYABLE.stream().filter(team -> snapshot.players(team) > 0)
-                    .map(team -> team.id().toUpperCase(Locale.ROOT) + " " + snapshot.score(team))
-                    .collect(java.util.stream.Collectors.joining("  ·  "));
-            Component scoreText = Component.translatable("sfgame.menu.scores", scores);
-            graphics.drawCenteredString(font, scoreText, width / 2, 36, SFGameText.colorOf(scoreText));
-            if (snapshot.economyEnabled()) {
-                Component currencyText = Component.translatable("sfgame.menu.currency.colored", snapshot.currency());
-                graphics.drawCenteredString(font, currencyText, width / 2, 52, SFGameText.colorOf(currencyText));
-            }
+        renderHeader(graphics, snapshot);
+        if (snapshot != null && snapshot.economyEnabled()) {
+            drawHeaderChip(graphics, 14, 8, SFGameUi.plain(Component.translatable("sfgame.menu.currency",
+                    snapshot.currency())), SFGameUi.ACCENT);
         }
         if (respawnHeadingY >= 0) {
-            Component respawnText = Component.translatable("sfgame.respawn.choose").withStyle(net.minecraft.ChatFormatting.YELLOW);
-            graphics.drawString(font, respawnText, respawnHeadingX, respawnHeadingY,
-                    SFGameText.colorOf(respawnText), true);
+            SFGameUi.sectionHeading(graphics, font, Component.translatable("sfgame.respawn.choose"),
+                    respawnHeadingX, respawnHeadingY, SFGameUi.INFO, false);
         }
         if (captainVoteHeadingY >= 0) {
-            Component captainText = Component.translatable("sfgame.menu.captain.vote_title.colored");
-            graphics.drawString(font, captainText, captainVoteHeadingX, captainVoteHeadingY,
-                    SFGameText.colorOf(captainText), true);
+            renderVoteHeading(graphics, captainVoteHeadingX, captainVoteHeadingY,
+                    Component.translatable("sfgame.menu.vote.breakthrough_title"),
+                    snapshot == null ? 0 : snapshot.electionSeconds(), SFGameUi.ACCENT);
         }
         if (anchorVoteHeadingY >= 0) {
-            Component anchorText = Component.translatable("sfgame.anchor_captain.vote_title").withStyle(net.minecraft.ChatFormatting.WHITE);
-            graphics.drawString(font, anchorText, anchorVoteHeadingX, anchorVoteHeadingY,
-                    SFGameText.colorOf(anchorText), true);
+            renderVoteHeading(graphics, anchorVoteHeadingX, anchorVoteHeadingY,
+                    Component.translatable("sfgame.menu.vote.anchor_title"),
+                    snapshot == null ? 0 : snapshot.anchorElectionSeconds(), SFGameUi.INFO);
         }
         if (classHeadingY >= 0) {
-            Component classText = Component.translatable("sfgame.menu.class_select.colored");
-            graphics.drawString(font, classText, classHeadingX, classHeadingY,
-                    SFGameText.colorOf(classText), true);
+            SFGameUi.sectionHeading(graphics, font, Component.translatable("sfgame.menu.class_select"),
+                    classHeadingX, classHeadingY, SFGameUi.ACCENT, false);
         }
         if (classStripY >= 0 && totalClassCount > visibleClassCount) {
             if (classScrollOffset > 0) {
-                Component arrow = Component.translatable("sfgame.menu.arrow", "‹");
-                graphics.drawCenteredString(font, arrow, classStripLeft - 10,
-                        classStripY + CLASS_CARD_SIZE / 2 - 4, SFGameText.colorOf(arrow));
+                graphics.drawCenteredString(font, Component.literal("‹"), classStripLeft - 11,
+                        classStripY + CLASS_CARD_SIZE / 2 - 4, SFGameUi.ACCENT);
             }
             if (classScrollOffset + visibleClassCount < totalClassCount) {
-                Component arrow = Component.translatable("sfgame.menu.arrow", "›");
-                graphics.drawCenteredString(font, arrow, classStripRight + 10,
-                        classStripY + CLASS_CARD_SIZE / 2 - 4, SFGameText.colorOf(arrow));
+                graphics.drawCenteredString(font, Component.literal("›"), classStripRight + 11,
+                        classStripY + CLASS_CARD_SIZE / 2 - 4, SFGameUi.ACCENT);
             }
         }
         if (supplyHeadingY >= 0) {
-            Component supplyText = Component.translatable("sfgame.menu.supply.colored");
-            graphics.drawString(font, supplyText, supplyHeadingX, supplyHeadingY,
-                    SFGameText.colorOf(supplyText), true);
+            SFGameUi.sectionHeading(graphics, font, Component.translatable("sfgame.menu.supply"),
+                    supplyHeadingX, supplyHeadingY, SFGameUi.INFO, false);
         }
         if (supplyEmptyY >= 0) {
             graphics.enableScissor(0, CONTENT_TOP, width, height - CONTENT_BOTTOM_MARGIN);
             try {
-                Component emptyText = Component.translatable("sfgame.supply.empty").withStyle(net.minecraft.ChatFormatting.GRAY);
-                graphics.drawCenteredString(font, emptyText, supplyEmptyX, supplyEmptyY,
-                        SFGameText.colorOf(emptyText));
+                String empty = SFGameUi.plain(Component.translatable("sfgame.supply.empty"));
+                graphics.drawCenteredString(font, empty, supplyEmptyX, supplyEmptyY, SFGameUi.MUTED);
             } finally {
                 graphics.disableScissor();
             }
         }
         if (shopHeadingY >= 0) {
-            Component shopText = Component.translatable("sfgame.menu.shop.colored");
-            graphics.drawString(font, shopText, shopHeadingX, shopHeadingY,
-                    SFGameText.colorOf(shopText), true);
+            SFGameUi.sectionHeading(graphics, font, Component.translatable("sfgame.menu.shop"),
+                    shopHeadingX, shopHeadingY, SFGameUi.ACCENT, false);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
         renderContentScrollBar(graphics);
         renderClassTooltip(graphics, mouseX, mouseY);
         renderTallCardTooltip(graphics, mouseX, mouseY);
     }
+
+    private void renderHeader(GuiGraphics graphics, MatchSnapshot snapshot) {
+        String titleText = SFGameUi.plain(title);
+        int titleWidth = font.width(titleText);
+        graphics.fill(width / 2 - Math.min(16, titleWidth / 2) - 6, 9,
+                width / 2 - Math.min(16, titleWidth / 2), 10, SFGameUi.ACCENT);
+        graphics.fill(width / 2 + Math.min(16, titleWidth / 2), 9,
+                width / 2 + Math.min(16, titleWidth / 2) + 6, 10, SFGameUi.ACCENT);
+        graphics.drawString(font, titleText, width / 2 - titleWidth / 2, 8, SFGameUi.TEXT, true);
+        graphics.fill(width / 2 - 18, 18, width / 2 + 18, 19, SFGameUi.ACCENT);
+        if (snapshot == null) return;
+        List<HeaderChip> chips = new ArrayList<>();
+        String modeName = Component.translatable("sfgame.mode." + snapshot.modeId()).getString();
+        if ("breakthrough".equals(snapshot.modeId())) {
+            chips.add(new HeaderChip(modeName, SFGameUi.ACCENT));
+            chips.add(new HeaderChip(Component.translatable("sfgame.menu.header.attack",
+                    teamName(snapshot.attacker())).getString(), SFGameUi.teamColor(snapshot.attacker())));
+            chips.add(new HeaderChip(Component.translatable("sfgame.menu.header.defend",
+                    teamName(snapshot.defender())).getString(), SFGameUi.teamColor(snapshot.defender())));
+            String tickets = snapshot.attackerTickets() < 0
+                    ? Component.translatable("sfgame.scoreboard.label.unlimited").getString()
+                    : Integer.toString(snapshot.attackerTickets());
+            chips.add(new HeaderChip(Component.translatable("sfgame.menu.header.tickets", tickets).getString(),
+                    SFGameUi.TEXT));
+            chips.add(new HeaderChip(Component.translatable("sfgame.menu.header.round",
+                    snapshot.attackRoundsRemaining()).getString(), SFGameUi.MUTED));
+        } else if ("ctf".equals(snapshot.modeId())) {
+            String variant = snapshot.ctfVariant() == null ? ""
+                    : translationOr("sfgame.admin.enum.ctfVariant." + snapshot.ctfVariant(), snapshot.ctfVariant());
+            chips.add(new HeaderChip(variant.isBlank() ? modeName : modeName + " · " + variant, SFGameUi.ACCENT));
+            appendTeamScoreChips(chips, snapshot);
+        } else {
+            chips.add(new HeaderChip(modeName, SFGameUi.ACCENT));
+            appendTeamScoreChips(chips, snapshot);
+        }
+        drawHeaderChips(graphics, chips, 27);
+    }
+
+    private void appendTeamScoreChips(List<HeaderChip> chips, MatchSnapshot snapshot) {
+        boolean any = false;
+        for (TeamSide team : TeamSide.PLAYABLE) {
+            if (snapshot.players(team) <= 0 && snapshot.score(team) <= 0) continue;
+            any = true;
+            chips.add(new HeaderChip(teamName(team) + "  " + snapshot.score(team), SFGameUi.teamColor(team)));
+        }
+        if (!any) {
+            for (TeamSide team : TeamSide.PLAYABLE) {
+                chips.add(new HeaderChip(teamName(team) + "  0", SFGameUi.teamColor(team)));
+            }
+        }
+    }
+
+    private void drawHeaderChips(GuiGraphics graphics, List<HeaderChip> chips, int startY) {
+        int maxWidth = Math.max(120, width - 28);
+        int index = 0;
+        int row = 0;
+        while (index < chips.size() && row < 2) {
+            int rowStart = index;
+            int rowWidth = 0;
+            while (index < chips.size()) {
+                int chipWidth = font.width(chips.get(index).text()) + 22;
+                int extra = rowWidth == 0 ? 0 : 6;
+                if (rowWidth + extra + chipWidth > maxWidth && index > rowStart) break;
+                rowWidth += extra + chipWidth;
+                index++;
+            }
+            int x = width / 2 - rowWidth / 2;
+            int y = startY + row * 16;
+            for (int i = rowStart; i < index; i++) {
+                HeaderChip chip = chips.get(i);
+                drawHeaderChip(graphics, x, y, chip.text(), chip.color());
+                x += font.width(chip.text()) + 22 + 6;
+            }
+            row++;
+        }
+    }
+
+    private void drawHeaderChip(GuiGraphics graphics, int x, int y, String text, int color) {
+        int chipWidth = font.width(text) + 22;
+        graphics.fill(x, y, x + chipWidth, y + 13, 0xCC101925);
+        SFGameUi.outline(graphics, x, y, x + chipWidth, y + 13, (0x66 << 24) | (color & 0xFFFFFF));
+        graphics.fill(x + 5, y + 5, x + 8, y + 8, color);
+        graphics.drawString(font, text, x + 12, y + 3, color, false);
+    }
+
+    private void renderVoteHeading(GuiGraphics graphics, int x, int y, Component title, int seconds, int color) {
+        SFGameUi.sectionHeading(graphics, font, title, x, y, color, false);
+        String remaining = Component.translatable("sfgame.menu.vote.remaining", Math.max(0, seconds)).getString();
+        int chipWidth = font.width(remaining) + 10;
+        int chipX = x + 300 - chipWidth;
+        graphics.fill(chipX, y - 3, chipX + chipWidth, y + 10, 0xD0101824);
+        SFGameUi.outline(graphics, chipX, y - 3, chipX + chipWidth, y + 10, (0x77 << 24) | (color & 0xFFFFFF));
+        graphics.drawString(font, remaining, chipX + 5, y - 1, color, false);
+    }
+
+    private static String teamName(TeamSide side) {
+        return Component.translatable("sfgame.team." + side.id()).getString();
+    }
+
+    private static String translationOr(String key, String fallback) {
+        String translated = Component.translatable(key).getString();
+        return translated.equals(key) ? fallback : translated;
+    }
+
+    private record HeaderChip(String text, int color) { }
 
     @Override
     public boolean isPauseScreen() {
@@ -704,6 +837,9 @@ public final class SFGameScreen extends Screen {
                                int x, int y, int width, int height) {
     }
 
+    private record PointPreview(ResourceLocation texture, int width, int height) {
+    }
+
 
     private void renderClassTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
         for (ClassCardButton card : classCards) {
@@ -753,19 +889,248 @@ public final class SFGameScreen extends Screen {
         @Override
         protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
             boolean hovered = isHoveredOrFocused();
-            boolean pressed = isHovered && GLFW.glfwGetMouseButton(
-                    Minecraft.getInstance().getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
-            int background = !active ? 0xD0202020 : pressed ? 0xF0101010 : hovered ? 0xF0383838 : 0xE0181818;
-            int border = hovered && active ? 0xFFFFFFFF : 0xFF666666;
+            int background = !active ? 0xC8121922
+                    : hovered ? SFGameUi.HOVER : 0xD8151F2D;
+            int border = !active ? 0x802C394C : hovered ? SFGameUi.BORDER_BRIGHT : SFGameUi.BORDER;
             graphics.fill(getX(), getY(), getX() + width, getY() + height, background);
+            graphics.fill(getX() + 1, getY() + 1, getX() + width - 1, getY() + 2, 0x20FFFFFF);
+            SFGameUi.outline(graphics, getX(), getY(), getX() + width, getY() + height, border);
+            if (hovered && active) {
+                graphics.fill(getX(), getY() + height - 2, getX() + width, getY() + height, SFGameUi.ACCENT);
+            }
+            String text = SFGameUi.plain(getMessage());
+            net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
+            text = font.plainSubstrByWidth(text, width - 8);
+            graphics.drawString(font, text, getX() + (width - font.width(text)) / 2,
+                    getY() + (height - 8) / 2 + 1, active ? SFGameUi.TEXT : SFGameUi.MUTED, true);
+        }
+    }
+
+    private static final class VoteCandidateButton extends DarkButton {
+        private final UUID uuid;
+        private final String name;
+        private final boolean selected;
+
+        private VoteCandidateButton(int x, int y, int width, int height,
+                                    MatchSnapshot.CaptainCandidate candidate, boolean selected, OnPress onPress) {
+            super(x, y, width, height, Component.literal(candidate.name()), onPress);
+            this.uuid = parseUuid(candidate.uuid());
+            this.name = candidate.name();
+            this.selected = selected;
+            setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                    Component.translatable("sfgame.menu.vote.tip", candidate.name())));
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            boolean hovered = isHoveredOrFocused();
+            int background = !active ? 0xC8121922
+                    : selected ? SFGameUi.SELECTED
+                    : hovered ? SFGameUi.HOVER : 0xD8151F2D;
+            int border = selected ? SFGameUi.ACCENT : hovered && active ? SFGameUi.BORDER_BRIGHT : SFGameUi.BORDER;
+            graphics.fill(getX(), getY(), getX() + width, getY() + height, background);
+            graphics.fill(getX() + 1, getY() + 1, getX() + width - 1, getY() + 2, 0x22FFFFFF);
+            SFGameUi.outline(graphics, getX(), getY(), getX() + width, getY() + height, border);
+            if (selected) graphics.fill(getX(), getY() + height - 2, getX() + width, getY() + height, SFGameUi.ACCENT);
+            if (uuid != null) SquadScreen.drawMemberAvatar(graphics, uuid, getX() + 4, getY() + 3, 16);
+            else graphics.fill(getX() + 4, getY() + 3, getX() + 20, getY() + 19, 0xFF243247);
+            net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
+            int textX = getX() + 24;
+            int textWidth = Math.max(1, getX() + width - 6 - textX);
+            String shown = font.plainSubstrByWidth(name, textWidth);
+            graphics.drawString(font, shown, textX, getY() + 7, active ? SFGameUi.TEXT : SFGameUi.MUTED, true);
+            if (selected) graphics.fill(getX() + width - 3, getY() + 3, getX() + width - 1, getY() + height - 3,
+                    SFGameUi.ACCENT);
+        }
+    }
+
+    private static final class VoteAbstainButton extends DarkButton {
+        private final boolean selected;
+
+        private VoteAbstainButton(int x, int y, int width, int height, boolean selected, OnPress onPress) {
+            super(x, y, width, height, Component.translatable("sfgame.menu.vote.abstain"), onPress);
+            this.selected = selected;
+            setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                    Component.translatable("sfgame.menu.vote.abstain_tip")));
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            boolean hovered = isHoveredOrFocused();
+            int background = selected ? 0xFF222E41 : hovered ? SFGameUi.HOVER : 0xD8141C27;
+            int border = selected ? SFGameUi.ACCENT : hovered ? SFGameUi.BORDER_BRIGHT : SFGameUi.BORDER;
+            graphics.fill(getX(), getY(), getX() + width, getY() + height, background);
+            SFGameUi.outline(graphics, getX(), getY(), getX() + width, getY() + height, border);
+            graphics.fill(getX() + 8, getY() + height / 2, getX() + 15, getY() + height / 2 + 1,
+                    selected ? SFGameUi.ACCENT : SFGameUi.MUTED);
+            String text = SFGameUi.plain(getMessage());
+            net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
+            graphics.drawString(font, text, getX() + (width - font.width(text)) / 2 + 4,
+                    getY() + (height - 8) / 2 + 1, selected ? 0xFFFFF2C8 : SFGameUi.MUTED, true);
+        }
+    }
+
+    private static UUID parseUuid(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private static final class RespawnOptionButton extends DarkButton {
+        private final MatchSnapshot.RespawnOption option;
+        private final Component title;
+        private final Component target;
+        private final ItemStack fallbackIcon;
+        private final UUID skinUuid;
+        private final PointPreview preview;
+
+        private RespawnOptionButton(int x, int y, MatchSnapshot.RespawnOption option,
+                                    int beaconNumber, int beaconCount, OnPress onPress) {
+            super(x, y, RESPAWN_CARD_WIDTH, RESPAWN_CARD_HEIGHT,
+                    respawnLabel(option, beaconNumber, beaconCount), onPress);
+            this.option = option;
+            this.skinUuid = optionUuid(option);
+            this.preview = "point".equals(option.type()) ? loadPointPreview(option.previewTexture()) : null;
+            String type = option.type();
+            this.title = switch (type) {
+                case "squad" -> Component.translatable("sfgame.respawn.squad_title");
+                case "captain" -> Component.translatable("sfgame.respawn.captain_title");
+                case "beacon" -> Component.translatable("sfgame.respawn.beacon_title");
+                case "point" -> Component.translatable("sfgame.respawn.point_title");
+                case "base" -> Component.translatable("sfgame.respawn.base");
+                default -> respawnLabel(option, beaconNumber, beaconCount);
+            };
+            this.target = switch (type) {
+                case "squad", "captain" -> Component.literal(option.targetName());
+                case "beacon" -> beaconCount > 1
+                        ? Component.translatable("sfgame.respawn.beacon_numbered", beaconNumber)
+                        : Component.translatable("sfgame.respawn.beacon_detail");
+                case "point" -> Component.literal(option.targetName());
+                default -> null;
+            };
+            this.fallbackIcon = switch (type) {
+                case "beacon" -> iconStack("sfgame:respawn_beacon");
+                case "base" -> iconStack("minecraft:compass");
+                case "point" -> null;
+                case "squad", "captain" -> skinUuid == null ? iconStack("minecraft:player_head") : null;
+                default -> iconStack("minecraft:paper");
+            };
+            Component tooltip = target == null ? title
+                    : Component.empty().append(title).append(Component.literal(": ")).append(target);
+            setTooltip(net.minecraft.client.gui.components.Tooltip.create(tooltip));
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            boolean hovered = isHoveredOrFocused();
+            if ("point".equals(option.type())) {
+                if (preview != null) {
+                    drawPointPreview(graphics, preview, getX(), getY(), width, height);
+                } else {
+                    drawPointFallback(graphics, getX(), getY(), width, height);
+                }
+            } else {
+                int background = !active ? 0xC8121922 : hovered ? SFGameUi.HOVER : 0xD8151F2D;
+                graphics.fill(getX(), getY(), getX() + width, getY() + height, background);
+            }
+            int border = hovered && active ? SFGameUi.ACCENT : SFGameUi.BORDER;
             graphics.fill(getX(), getY(), getX() + width, getY() + 1, border);
             graphics.fill(getX(), getY() + height - 1, getX() + width, getY() + height, border);
             graphics.fill(getX(), getY(), getX() + 1, getY() + height, border);
             graphics.fill(getX() + width - 1, getY(), getX() + width, getY() + height, border);
-            Component buttonText = SFGameText.colored(active ? "sfgame.ui.text" : "sfgame.ui.muted", getMessage());
-            graphics.drawCenteredString(Minecraft.getInstance().font, buttonText,
-                    getX() + width / 2, getY() + (height - 8) / 2, SFGameText.colorOf(buttonText));
+
+            var font = Minecraft.getInstance().font;
+            int iconSize = 24;
+            int iconX = getX() + 4;
+            int iconY = getY() + 4;
+            boolean hasAvatar = skinUuid != null;
+            if (hasAvatar) {
+                SquadScreen.drawMemberAvatar(graphics, skinUuid, iconX, iconY, iconSize);
+            } else if (fallbackIcon != null) {
+                renderIcon(graphics, fallbackIcon, null, iconX, iconY, iconSize);
+            }
+
+            int textX = hasAvatar || fallbackIcon != null ? getX() + 32 : getX() + 8;
+            int textWidth = Math.max(1, getX() + width - 4 - textX);
+            int titleColor = "point".equals(option.type()) ? 0xFFE0F2FE : 0xFFFFFFFF;
+            String titleText = font.plainSubstrByWidth(title.getString(), textWidth);
+            if (target == null) {
+                graphics.drawString(font, titleText, textX, getY() + (height - 8) / 2,
+                        titleColor, true);
+            } else {
+                graphics.drawString(font, titleText, textX, getY() + 6, titleColor, true);
+                String targetText = font.plainSubstrByWidth(target.getString(), textWidth);
+                graphics.drawString(font, targetText, textX, getY() + 19, 0xFFC7D2FE, true);
+            }
         }
+    }
+
+    private static UUID optionUuid(MatchSnapshot.RespawnOption option) {
+        String raw = option.targetUuid();
+        if ((raw == null || raw.isBlank()) && option.id().startsWith("squad:")) {
+            raw = option.id().substring("squad:".length());
+        }
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private static PointPreview loadPointPreview(String textureId) {
+        if (textureId == null || textureId.isBlank()) return null;
+        ResourceLocation texture = ResourceLocation.tryParse(textureId);
+        if (texture == null) return null;
+        try {
+            var resource = Minecraft.getInstance().getResourceManager().getResource(texture).orElse(null);
+            if (resource == null) return null;
+            try (InputStream input = resource.open(); NativeImage image = NativeImage.read(input)) {
+                if (image.getWidth() <= 0 || image.getHeight() <= 0) return null;
+                return new PointPreview(texture, image.getWidth(), image.getHeight());
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static void drawPointPreview(GuiGraphics graphics, PointPreview preview,
+                                         int x, int y, int width, int height) {
+        graphics.fill(x, y, x + width, y + height, 0xFF0D151B);
+        graphics.enableScissor(x, y, x + width, y + height);
+        try {
+            float scale = Math.max(width / (float) preview.width(), height / (float) preview.height());
+            int drawWidth = Math.max(1, Math.round(preview.width() * scale));
+            int drawHeight = Math.max(1, Math.round(preview.height() * scale));
+            graphics.blit(preview.texture(), x + (width - drawWidth) / 2, y + (height - drawHeight) / 2,
+                    drawWidth, drawHeight, 0, 0, preview.width(), preview.height(),
+                    preview.width(), preview.height());
+        } finally {
+            graphics.disableScissor();
+        }
+        graphics.fill(x, y, x + width, y + height, 0x88000000);
+        graphics.fill(x, y, x + width, y + 3, 0x99000000);
+        graphics.fill(x, y + height - 3, x + width, y + height, 0x99000000);
+    }
+
+    private static void drawPointFallback(GuiGraphics graphics, int x, int y, int width, int height) {
+        graphics.fill(x, y, x + width, y + height, 0xFF0D151B);
+        for (int gridX = x + 10; gridX < x + width - 6; gridX += 14) {
+            graphics.fill(gridX, y + 2, gridX + 1, y + height - 2, 0x18FFFFFF);
+        }
+        for (int gridY = y + 8; gridY < y + height - 4; gridY += 10) {
+            graphics.fill(x + 2, gridY, x + width - 2, gridY + 1, 0x18FFFFFF);
+        }
+        int centerX = x + width / 2;
+        int centerY = y + height / 2;
+        graphics.fill(centerX - 24, centerY - 7, centerX + 24, centerY + 7, 0x553B82F6);
+        graphics.fill(centerX - 22, centerY - 5, centerX + 22, centerY + 5, 0x7740C4FF);
+        graphics.fill(x, y, x + width, y + 3, 0x99000000);
+        graphics.fill(x, y + height - 3, x + width, y + height, 0x99000000);
+        graphics.fill(x, y, x + width, y + height, 0x44000000);
     }
 
     private static final class ClassCardButton extends DarkButton {
@@ -788,14 +1153,23 @@ public final class SFGameScreen extends Screen {
 
         @Override
         protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            super.renderWidget(graphics, mouseX, mouseY, partialTick);
+            boolean hovered = isHoveredOrFocused();
+            int background = !active ? 0xC8121922
+                    : selected ? 0xE022324A
+                    : hovered ? SFGameUi.HOVER : 0xD8151F2D;
+            int border = selected ? SFGameUi.ACCENT : hovered && active ? SFGameUi.BORDER_BRIGHT : SFGameUi.BORDER;
+            graphics.fill(getX(), getY(), getX() + width, getY() + height, background);
+            graphics.fill(getX() + 1, getY() + 1, getX() + width - 1, getY() + 2, 0x28FFFFFF);
+            graphics.fill(getX() + 4, getY() + height - 5, getX() + width - 4, getY() + height - 3, 0x30F4C453);
+            SFGameUi.outline(graphics, getX(), getY(), getX() + width, getY() + height, border);
             renderIcon(graphics, icon, texture, getX() + 6, getY() + 6, 32);
             if (selected) {
-                int color = 0xFFFFD54F;
-                graphics.fill(getX(), getY(), getX() + width, getY() + 2, color);
-                graphics.fill(getX(), getY() + height - 2, getX() + width, getY() + height, color);
-                graphics.fill(getX(), getY(), getX() + 2, getY() + height, color);
-                graphics.fill(getX() + width - 2, getY(), getX() + width, getY() + height, color);
+                graphics.fill(getX(), getY(), getX() + width, getY() + 2, SFGameUi.ACCENT);
+                graphics.fill(getX(), getY(), getX() + 2, getY() + height, SFGameUi.ACCENT);
+                graphics.fill(getX() + width - 2, getY(), getX() + width, getY() + height, SFGameUi.ACCENT);
+                graphics.fill(getX(), getY() + height - 2, getX() + width, getY() + height, SFGameUi.ACCENT);
+            } else if (hovered && active) {
+                graphics.fill(getX(), getY() + height - 2, getX() + width, getY() + height, 0x88F4C453);
             }
         }
     }

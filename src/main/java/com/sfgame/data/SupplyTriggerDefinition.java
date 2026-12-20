@@ -18,8 +18,10 @@ public record SupplyTriggerDefinition(String id, String event, String offerId, S
         event = normalize(event);
         offerId = SFGameId.normalize(offerId);
         target = normalize(target);
-        sectorId = sectorId == null || sectorId.isBlank() ? "" : SFGameId.normalize(sectorId);
-        pointId = pointId == null || pointId.isBlank() ? "" : SFGameId.normalize(pointId);
+        sectorId = sectorId == null || sectorId.isBlank() ? ""
+                : SFGameId.normalizeCaseSensitive(sectorId, "sector");
+        pointId = pointId == null || pointId.isBlank() ? ""
+                : SFGameId.normalizeCaseSensitive(pointId, "point");
         if (quantity < 1 || quantity > 100_000) throw new IllegalArgumentException(id + ": quantity must be 1..100000");
         switch (event) {
             case MATCH_TIME -> {

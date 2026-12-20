@@ -94,6 +94,16 @@ class AdminRuleCatalogTest {
                 GameModeRegistry.BREAKTHROUGH, "breakthroughLegs").orElseThrow();
         assertEquals(1, AdminRuleCatalog.parse(legs, "1"));
         assertThrows(IllegalArgumentException.class, () -> AdminRuleCatalog.parse(legs, "2"));
+        AdminRuleCatalog.Definition unmannedClear = AdminRuleCatalog.find(GameModeRegistry.BREAKTHROUGH,
+                "breakthroughVehicleUnmannedClearSeconds").orElseThrow();
+        assertTrue(unmannedClear.hotReload());
+        assertEquals(300, new MatchRules(GameModeRegistry.BREAKTHROUGH)
+                .breakthroughVehicleUnmannedClearSeconds());
+        assertEquals(300, AdminRuleCatalog.parse(unmannedClear, "300"));
+        assertThrows(IllegalArgumentException.class, () -> AdminRuleCatalog.parse(unmannedClear, "0"));
+        assertThrows(IllegalArgumentException.class, () -> AdminRuleCatalog.parse(unmannedClear, "3601"));
+        assertFalse(AdminRuleCatalog.find(GameModeRegistry.TEAM_DEATHMATCH,
+                "breakthroughVehicleUnmannedClearSeconds").isPresent());
         AdminRuleCatalog.Definition roles = AdminRuleCatalog.find(GameModeRegistry.BREAKTHROUGH,
                 "breakthroughAttacker").orElseThrow();
         assertEquals("yellow", AdminRuleCatalog.parse(roles, "YELLOW"));

@@ -186,20 +186,27 @@ final class SFGameSavedDataTest {
     }
 
     @Test
-    void acceptsSingleLetterAndDigitPointIdsAndNormalizesLookups() {
+    void acceptsSingleLetterAndDigitPointIdsAndDistinguishesCase() {
         DominationMapConfig config = new DominationMapConfig();
         config.add(new CapturePointDefinition("A",
                 new SquareCaptureRegion("minecraft:overworld", 0, 0, 5, null, null), 1));
-        config.add(new CapturePointDefinition("1",
+        config.add(new CapturePointDefinition("a",
                 new SquareCaptureRegion("minecraft:overworld", 20, 0, 5, null, null), 2));
+        config.add(new CapturePointDefinition("1",
+                new SquareCaptureRegion("minecraft:overworld", 40, 0, 5, null, null), 3));
 
-        assertEquals("a", config.points().get(0).id());
-        assertEquals("1", config.points().get(1).id());
+        assertEquals("A", config.points().get(0).id());
+        assertEquals("a", config.points().get(1).id());
+        assertEquals("1", config.points().get(2).id());
         assertTrue(config.point("A").isPresent());
+        assertTrue(config.point("a").isPresent());
         assertTrue(config.point("1").isPresent());
-        config.replace("A", config.point("a").orElseThrow().withOrder(2));
+        config.replace("A", config.point("A").orElseThrow().withOrder(2));
         assertEquals(2, config.point("A").orElseThrow().order());
-        assertTrue(config.remove("A"));
+        assertEquals(2, config.point("a").orElseThrow().order());
+        assertTrue(config.remove("a"));
+        assertTrue(config.point("A").isPresent());
+        assertFalse(config.point("a").isPresent());
     }
 
     @Test
@@ -279,7 +286,7 @@ final class SFGameSavedDataTest {
         assertEquals(BreakthroughVariant.CAPTAIN, restored.activeMap().breakthrough().variant());
         assertEquals(2, restored.activeMap().breakthrough().legs());
         assertEquals(List.of(com.sfgame.game.TeamSide.YELLOW, com.sfgame.game.TeamSide.GREEN), restored.enabledTeams());
-        assertEquals("a", restored.activeMap().breakthrough().sectors().get(0).points().get(0).id());
+        assertEquals("A", restored.activeMap().breakthrough().sectors().get(0).points().get(0).id());
         assertEquals(LOBBY, restored.activeMap().breakthrough().sectors().get(0).points().get(0).respawnPosition());
         assertEquals(RED, restored.activeMap().breakthrough().sectors().get(0).points().get(0).nearbyRespawnPosition());
         assertEquals(List.of(RED), restored.activeMap().breakthrough().sectors().get(0).spawns(true));
@@ -300,6 +307,76 @@ final class SFGameSavedDataTest {
     }
 
     @Test
+    void breakthroughValidationProvidesQuickFillCommandsForMissingEntries() {
+        BreakthroughSectorDefinition empty = new BreakthroughSectorDefinition("first", 1);
+        var emptyIssues = empty.validateIssues(List.of(
+                com.sfgame.game.TeamSide.RED, com.sfgame.game.TeamSide.BLUE));
+        assertTrue(emptyIssues.stream().anyMatch(issue -> "/sfgame sector point add box first A"
+                .equals(issue.suggestedCommand())));
+        assertTrue(emptyIssues.stream().anyMatch(issue -> "/sfgame spawn sector first attacker add dot"
+                .equals(issue.suggestedCommand())));
+        assertTrue(emptyIssues.stream().anyMatch(issue -> "/sfgame spawn sector first defender add dot"
+                .equals(issue.suggestedCommand())));
+
+        BreakthroughSectorDefinition sector = new BreakthroughSectorDefinition("first", 1);
+        sector.addSpawn(true, RED);
+        sector.addSpawn(false, BLUE);
+        sector.addPoint(new CapturePointDefinition("A",
+                new SquareCaptureRegion("minecraft:overworld", 0, 0, 5, null, null), 1));
+        var pointIssues = sector.validateIssues(List.of(
+                com.sfgame.game.TeamSide.RED, com.sfgame.game.TeamSide.BLUE));
+        assertTrue(pointIssues.stream().anyMatch(issue ->
+                "/sfgame spawn point first A red inside add dot".equals(issue.suggestedCommand())));
+        assertTrue(pointIssues.stream().anyMatch(issue ->
+                "/sfgame spawn point first A blue nearby add dot".equals(issue.suggestedCommand())));
+    }
+
+    @Test
+    void persistsPerTeamPointRespawnTargetsAndMigratesLegacyDots() {
+        BreakthroughSectorDefinition sector = new BreakthroughSectorDefinition("S1", 1);
+        CapturePointDefinition point = new CapturePointDefinition("A",
+                new BoxCaptureRegion("minecraft:overworld", 10, 20, 10, 20, 60, 80), 1);
+        sector.addPoint(point.withRespawnPosition(new ArenaPosition("minecraft:overworld", 15, 64, 15, 0, 0))
+                .withNearbyRespawnPosition(new ArenaPosition("minecraft:overworld", 30, 64, 15, 0, 0)));
+        sector.addSpawn(true, RED);
+        sector.addSpawn(false, BLUE);
+        CapturePointDefinition legacy = sector.point("A").orElseThrow();
+        assertEquals(new ArenaPosition("minecraft:overworld", 15, 64, 15, 0, 0),
+                legacy.respawnsFor(TeamSide.RED).inside().get(0).dot());
+        assertEquals(new ArenaPosition("minecraft:overworld", 15, 64, 15, 0, 0),
+                legacy.respawnsFor(TeamSide.BLUE).inside().get(0).dot());
+
+        sector.replacePoint("A", legacy
+                .withInsideTargets(TeamSide.RED, List.of(SpawnTarget.dot(
+                        new ArenaPosition("minecraft:overworld", 15, 64, 15, 0, 0))))
+                .withInsideTargets(TeamSide.BLUE, List.of(SpawnTarget.region(
+                        new SquareCaptureRegion("minecraft:overworld", 15, 15, 2, 60, 80)))));
+        BreakthroughSectorDefinition restored = BreakthroughSectorDefinition.load(sector.save());
+        CapturePointDefinition restoredPoint = restored.point("A").orElseThrow();
+        assertEquals(1, restoredPoint.respawnsFor(TeamSide.RED).inside().size());
+        assertEquals(1, restoredPoint.respawnsFor(TeamSide.BLUE).inside().size());
+        assertTrue(restoredPoint.respawnsFor(TeamSide.BLUE).inside().get(0).isRegion());
+        assertTrue(restored.validate().isEmpty(), () -> restored.validate().toString());
+    }
+
+    @Test
+    void persistsMultipleSpawnTargetsAndCrossRegionSquare() {
+        SFGameSavedData data = new SFGameSavedData();
+        data.addSpawnTarget(TeamSide.RED, SpawnTarget.dot(RED));
+        data.addSpawnTarget(TeamSide.RED, SpawnTarget.region(new SquareCaptureRegion(
+                "minecraft:overworld", 10, 10, 5, null, null)));
+        data.addSpawnTarget(TeamSide.RED, SpawnTarget.region(new BoxCaptureRegion(
+                "minecraft:the_nether", -5, 5, -5, 5, null, null)));
+
+        SFGameSavedData restored = SFGameSavedData.load(data.save(new CompoundTag()));
+
+        assertEquals(3, restored.spawnTargets(TeamSide.RED).size());
+        assertEquals(2, restored.spawnTargets(TeamSide.RED).stream().filter(SpawnTarget::isRegion).count());
+        assertTrue(restored.spawnTargets(TeamSide.RED).stream().anyMatch(
+                target -> target.isRegion() && target.region() instanceof SquareCaptureRegion));
+    }
+
+    @Test
     void acceptsSingleDigitBreakthroughSectorAndPointIds() {
         BreakthroughMapConfig config = new BreakthroughMapConfig();
         BreakthroughSectorDefinition sector = new BreakthroughSectorDefinition("1", 1);
@@ -312,12 +389,34 @@ final class SFGameSavedDataTest {
     }
 
     @Test
+    void breakthroughSectorAndPointIdsAreCaseSensitive() {
+        BreakthroughMapConfig config = new BreakthroughMapConfig();
+        BreakthroughSectorDefinition upper = new BreakthroughSectorDefinition("SectorA", 1);
+        upper.addPoint(new CapturePointDefinition("PointA",
+                new SquareCaptureRegion("minecraft:overworld", 0, 0, 5, null, null), 1));
+        BreakthroughSectorDefinition lower = new BreakthroughSectorDefinition("sectora", 2);
+        lower.addPoint(new CapturePointDefinition("pointa",
+                new SquareCaptureRegion("minecraft:overworld", 20, 0, 5, null, null), 1));
+        config.addSector(upper);
+        config.addSector(lower);
+
+        assertTrue(config.sector("SectorA").isPresent());
+        assertTrue(config.sector("sectora").isPresent());
+        assertTrue(config.sector("sectorA").isEmpty());
+        assertTrue(config.sector("SectorA").orElseThrow().point("PointA").isPresent());
+        assertTrue(config.sector("SectorA").orElseThrow().point("pointa").isEmpty());
+        assertFalse(config.removeSector("sectorA"));
+        assertTrue(config.sector("SectorA").isPresent());
+    }
+
+    @Test
     void persistsBreakthroughVehicleSlots() {
         BreakthroughMapConfig config = new BreakthroughMapConfig();
         BreakthroughVehicleDefinition source = new BreakthroughVehicleDefinition("1", "minecraft:minecart",
                 BreakthroughVehicleDefinition.Role.DEFENDER, RED, 30);
         source.spawnYOffset(1.25D);
         source.energyPercent(75);
+        source.health(125.5D);
         source.clearAmmo();
         source.setAmmo("minecraft:arrow", 128);
         source.setAmmo("minecraft:firework_rocket", 32);
@@ -333,6 +432,7 @@ final class SFGameSavedDataTest {
         assertEquals(RED, vehicle.spawn());
         assertEquals(1.25D, vehicle.spawnYOffset());
         assertEquals(75, vehicle.energyPercent());
+        assertEquals(125.5D, vehicle.health());
         assertEquals(List.of(new BreakthroughVehicleDefinition.AmmoEntry("minecraft:arrow", 128),
                 new BreakthroughVehicleDefinition.AmmoEntry("minecraft:firework_rocket", 32)), vehicle.ammo());
     }
@@ -345,10 +445,12 @@ final class SFGameSavedDataTest {
 
         assertEquals(0.2D, vehicle.spawnYOffset());
         assertEquals(100, vehicle.energyPercent());
+        assertEquals(0.0D, vehicle.health());
         assertEquals(135.0F, vehicle.spawn().yaw());
         assertEquals(0.0F, vehicle.spawn().pitch());
         assertEquals(List.of(new BreakthroughVehicleDefinition.AmmoEntry(
                 "superbwarfare:creative_ammo_box", 1)), vehicle.ammo());
+        assertEquals(300, BreakthroughVehicleDefinition.DEFAULT_RESPAWN_SECONDS);
     }
 
     @Test

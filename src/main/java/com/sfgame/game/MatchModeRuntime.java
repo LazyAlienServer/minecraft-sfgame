@@ -3,6 +3,7 @@ package com.sfgame.game;
 import com.sfgame.data.ArenaMap;
 import com.sfgame.data.ArenaPosition;
 import com.sfgame.data.MatchRules;
+import com.sfgame.game.StartIssue;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -11,6 +12,9 @@ import java.util.UUID;
 
 public interface MatchModeRuntime {
     List<String> validate(MinecraftServer server, ArenaMap map, MatchRules rules);
+    default List<StartIssue> validateStartIssues(MinecraftServer server, ArenaMap map, MatchRules rules) {
+        return validate(server, map, rules).stream().map(StartIssue::of).toList();
+    }
     default boolean needsPreparation(ArenaMap map, MatchRules rules) { return false; }
     default void prepare(MinecraftServer server, MatchManager manager, ArenaMap map, MatchRules rules) { }
     default boolean tickPreparation(MinecraftServer server, MatchManager manager, ArenaMap map, MatchRules rules) { return true; }

@@ -85,14 +85,6 @@ public final class SupplyService {
         return Optional.ofNullable(supplies.get(side).get(SFGameId.normalize(id)));
     }
 
-    public boolean publishPreset(TeamSide side, String offerId, int quantity) {
-        SupplyOfferDefinition offer = config.offer(offerId).orElse(null);
-        if (offer == null) return false;
-        PublishedSupply payload = PublishedSupply.from(offer, 0);
-        if (SupplyOfferDefinition.ITEM.equals(offer.type()) && payload.stack().isEmpty()) return false;
-        return publish(side, payload, quantity);
-    }
-
     public boolean publishItem(TeamSide side, String offerId, String item, int count, String nbt, int quantity) {
         try {
             PublishedSupply supply = PublishedSupply.from(

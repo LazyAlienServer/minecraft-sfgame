@@ -53,6 +53,14 @@ public final class DominationRuntime implements MatchModeRuntime {
     }
 
     @Override
+    public List<StartIssue> validateStartIssues(MinecraftServer server, ArenaMap map, MatchRules rules) {
+        return validate(server, map, rules).stream().map(message ->
+                message.equals("Domination map needs at least one capture point")
+                        ? StartIssue.suggestion(message, "/sfgame point add box A")
+                        : StartIssue.of(message)).toList();
+    }
+
+    @Override
     public void start(MinecraftServer server, MatchManager manager, ArenaMap map, MatchRules rules) {
         stop(); states.clear(); scoreTicks = 0; syncHoldTicks = 0; syncIndex = 0;
         map.domination().points().forEach(point -> states.put(point.id(), new CapturePointState()));
@@ -204,7 +212,7 @@ public final class DominationRuntime implements MatchModeRuntime {
     }
 
     private static String displayPointId(String pointId) {
-        return pointId.toUpperCase(Locale.ROOT);
+        return pointId;
     }
 
     private static void announce(MinecraftServer server, MatchManager manager, Component message) {

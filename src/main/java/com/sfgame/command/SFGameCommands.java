@@ -1,11 +1,15 @@
 package com.sfgame.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.sfgame.classsystem.ClassDefinition;
 import com.sfgame.data.ArenaPosition;
@@ -16,6 +20,8 @@ import com.sfgame.data.BoxCaptureRegion;
 import com.sfgame.data.BlockAllowlist;
 import com.sfgame.data.CapturePointDefinition;
 import com.sfgame.data.CaptureRegion;
+import com.sfgame.data.PointRespawnDefinition;
+import com.sfgame.data.SpawnTarget;
 import com.sfgame.data.SquareCaptureRegion;
 import com.sfgame.data.BreakthroughVariant;
 import com.sfgame.data.BreakthroughSectorDefinition;
@@ -29,6 +35,8 @@ import com.sfgame.game.GameModeRegistry;
 import com.sfgame.game.MatchManager;
 import com.sfgame.game.MatchPhase;
 import com.sfgame.game.AdminRuleCatalog;
+import com.sfgame.game.SelectionState;
+import com.sfgame.game.StartIssue;
 import com.sfgame.game.TeamSide;
 import com.sfgame.network.SFGameNetwork;
 import net.minecraft.commands.CommandSourceStack;
@@ -40,7 +48,9 @@ import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.ResourceOrTagArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.scores.PlayerTeam;
@@ -52,16 +62,11 @@ import java.util.List;
 import java.util.StringJoiner;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import javax.annotation.Nullable;
 
 public final class SFGameCommands {
-    private static final Map<UUID, ArenaPosition> POINT_POS_1 = new HashMap<>();
-    private static final Map<UUID, ArenaPosition> POINT_POS_2 = new HashMap<>();
-    private static final Map<UUID, ArenaPosition> CTF_POS_1 = new HashMap<>();
-    private static final Map<UUID, ArenaPosition> CTF_POS_2 = new HashMap<>();
-
+    static final ArgumentType<String> FULL_FLAG_ARGUMENT = FullFlagArgumentType.INSTANCE;
     private static final SuggestionProvider<CommandSourceStack> TEAM_SUGGESTIONS = (context, builder) ->
             SharedSuggestionProvider.suggest(context.getSource().getServer().getScoreboard().getTeamNames(), builder);
     private static final SuggestionProvider<CommandSourceStack> ENTITY_TYPE_SUGGESTIONS = (context, builder) ->
@@ -80,11 +85,6 @@ public final class SFGameCommands {
                     SFGameSavedData.get(context.getSource().getServer()).selectedMap()).stream().map(ClassDefinition::id), builder);
     private static final SuggestionProvider<CommandSourceStack> SUPPLY_TEAM_SUGGESTIONS = (context, builder) ->
             SharedSuggestionProvider.suggest(TeamSide.PLAYABLE.stream().map(TeamSide::id), builder);
-    private static final SuggestionProvider<CommandSourceStack> SUPPLY_PRESET_SUGGESTIONS = (context, builder) -> {
-        ArenaMap map = SFGameSavedData.get(context.getSource().getServer()).activeMap();
-        return SharedSuggestionProvider.suggest(map == null ? java.util.stream.Stream.empty()
-                : map.supply().offers().stream().map(com.sfgame.data.SupplyOfferDefinition::id), builder);
-    };
     private static final SuggestionProvider<CommandSourceStack> ELITE_CLASS_SUGGESTIONS = (context, builder) -> {
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
         TeamSide side = TeamSide.fromId(StringArgumentType.getString(context, "team"));
@@ -124,10 +124,69 @@ public final class SFGameCommands {
         return SharedSuggestionProvider.suggest(data.activeMap() == null ? java.util.stream.Stream.empty()
                 : data.activeMap().breakthrough().vehicles().stream().map(BreakthroughVehicleDefinition::id), builder);
     };
-    private static final SuggestionProvider<CommandSourceStack> POINT_SUGGESTIONS = (context, builder) ->
-            SharedSuggestionProvider.suggest(SFGameSavedData.get(context.getSource().getServer()).activeMap() == null
-                    ? java.util.stream.Stream.empty() : SFGameSavedData.get(context.getSource().getServer()).activeMap()
-                    .domination().points().stream().map(CapturePointDefinition::id), builder);
+    private static final SuggestionProvider<CommandSourceStack> SECTOR_SUGGESTIONS = (context, builder) -> {
+        ArenaMap map = SFGameSavedData.get(context.getSource().getServer()).activeMap();
+        return SharedSuggestionProvider.suggest(map == null ? java.util.stream.Stream.empty()
+                : map.breakthrough().sectors().stream().map(BreakthroughSectorDefinition::id), builder);
+    };
+    private static final SuggestionProvider<CommandSourceStack> NEW_SECTOR_ID_SUGGESTIONS = (context, builder) -> {
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        return SharedSuggestionProvider.suggest(java.util.stream.Stream.of(nextSectorId(data)), builder);
+    };
+    private static final SuggestionProvider<CommandSourceStack> NEW_POINT_ID_SUGGESTIONS = (context, builder) -> {
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        return SharedSuggestionProvider.suggest(java.util.stream.Stream.of(nextPointId(data)), builder);
+    };
+    private static final SuggestionProvider<CommandSourceStack> NEW_SECTOR_POINT_ID_SUGGESTIONS = (context, builder) -> {
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        ArenaMap map = data.activeMap();
+        if (map == null) return SharedSuggestionProvider.suggest(java.util.stream.Stream.empty(), builder);
+        String sectorId;
+        try {
+            sectorId = StringArgumentType.getString(context, "sector");
+        } catch (IllegalArgumentException exception) {
+            return SharedSuggestionProvider.suggest(java.util.stream.Stream.empty(), builder);
+        }
+        try {
+            BreakthroughSectorDefinition sector = map.breakthrough().sector(sectorId).orElse(null);
+            return SharedSuggestionProvider.suggest(sector == null ? java.util.stream.Stream.empty()
+                    : java.util.stream.Stream.of(nextSectorPointId(sector)), builder);
+        } catch (IllegalArgumentException exception) {
+            return SharedSuggestionProvider.suggest(java.util.stream.Stream.empty(), builder);
+        }
+    };
+
+    static String nextAlphabeticId(java.util.stream.Stream<String> existingIds) {
+        java.util.Set<String> used = existingIds.collect(java.util.stream.Collectors.toSet());
+        for (long i = 0;; i++) {
+            String candidate = alphabeticName(i);
+            if (!used.contains(candidate)) return candidate;
+        }
+    }
+
+    private static String alphabeticName(long index) {
+        StringBuilder result = new StringBuilder();
+        for (long value = index; value >= 0; value = value / 26 - 1) {
+            result.insert(0, (char) ('A' + value % 26));
+        }
+        return result.toString();
+    }
+
+    private static String nextSectorId(SFGameSavedData data) {
+        ArenaMap map = data.activeMap();
+        if (map == null) return "A";
+        return nextAlphabeticId(map.breakthrough().sectors().stream().map(BreakthroughSectorDefinition::id));
+    }
+
+    private static String nextPointId(SFGameSavedData data) {
+        ArenaMap map = data.activeMap();
+        if (map == null) return "A";
+        return nextAlphabeticId(map.domination().points().stream().map(CapturePointDefinition::id));
+    }
+
+    private static String nextSectorPointId(BreakthroughSectorDefinition sector) {
+        return nextAlphabeticId(sector.points().stream().map(CapturePointDefinition::id));
+    }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext buildContext) {
         dispatcher.register(Commands.literal("sfgame")
@@ -140,8 +199,7 @@ public final class SFGameCommands {
                 .then(Commands.literal("reset").requires(s -> s.hasPermission(2)).executes(SFGameCommands::reset))
                 .then(Commands.literal("reload").requires(s -> s.hasPermission(2)).executes(SFGameCommands::reload))
                 .then(Commands.literal("dev").requires(s -> s.hasPermission(2)).executes(SFGameCommands::toggleDev))
-                .then(Commands.literal("joinnow").requires(s -> s.hasPermission(2))
-                        .then(Commands.argument("player", EntityArgument.player()).executes(SFGameCommands::joinNow)))
+                .then(joinNowCommand())
                 // All map region tools share these two selection commands.  The
                 // selected mode decides which in-memory selection is updated.
                 .then(Commands.literal("pos1").requires(s -> s.hasPermission(2))
@@ -149,36 +207,7 @@ public final class SFGameCommands {
                 .then(Commands.literal("pos2").requires(s -> s.hasPermission(2))
                         .executes(c -> universalPosition(c, false)))
                 .then(spawnCommands().requires(s -> s.hasPermission(2)))
-                .then(Commands.literal("point").requires(s -> s.hasPermission(2))
-                        .then(Commands.literal("add")
-                                .then(Commands.literal("box").then(Commands.argument("point", StringArgumentType.word())
-                                        .executes(SFGameCommands::pointAddBox)))
-                                .then(Commands.literal("square").then(Commands.argument("point", StringArgumentType.word())
-                                        .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
-                                                .executes(SFGameCommands::pointAddSquare)))))
-                        .then(Commands.literal("set")
-                                .then(Commands.literal("box").then(Commands.argument("point", StringArgumentType.word())
-                                        .suggests(POINT_SUGGESTIONS).executes(SFGameCommands::pointSetBox)))
-                                .then(Commands.literal("center").then(Commands.argument("point", StringArgumentType.word())
-                                        .suggests(POINT_SUGGESTIONS).executes(SFGameCommands::pointSetCenter)))
-                                .then(Commands.literal("radius").then(Commands.argument("point", StringArgumentType.word())
-                                        .suggests(POINT_SUGGESTIONS).then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
-                                                .executes(SFGameCommands::pointSetRadius))))
-                                .then(Commands.literal("height").then(Commands.argument("point", StringArgumentType.word())
-                                        .suggests(POINT_SUGGESTIONS)
-                                        .then(Commands.literal("full").executes(c -> pointSetHeight(c, true)))
-                                        .then(Commands.argument("minY", IntegerArgumentType.integer(-2048, 2048))
-                                                .then(Commands.argument("maxY", IntegerArgumentType.integer(-2048, 2048))
-                                                        .executes(c -> pointSetHeight(c, false))))))
-                                .then(Commands.literal("order").then(Commands.argument("point", StringArgumentType.word())
-                                        .suggests(POINT_SUGGESTIONS).then(Commands.argument("order", IntegerArgumentType.integer(1, 16))
-                                                .executes(SFGameCommands::pointSetOrder)))))
-                        .then(Commands.literal("list").executes(SFGameCommands::pointList))
-                        .then(Commands.literal("status").then(Commands.argument("point", StringArgumentType.word())
-                                .suggests(POINT_SUGGESTIONS).executes(SFGameCommands::pointStatus)))
-                        .then(Commands.literal("remove").then(Commands.argument("point", StringArgumentType.word())
-                                .suggests(POINT_SUGGESTIONS).executes(SFGameCommands::pointRemove)))
-                        .then(Commands.literal("clear").executes(SFGameCommands::pointClear)))
+                .then(pointCommands().requires(s -> s.hasPermission(2)))
                 .then(Commands.literal("mode").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("list").executes(SFGameCommands::modeList))
                         .then(Commands.literal("status").executes(SFGameCommands::modeStatus))
@@ -196,29 +225,7 @@ public final class SFGameCommands {
                         .then(Commands.literal("setname")
                                 .then(Commands.argument("name", StringArgumentType.greedyString())
                                         .executes(SFGameCommands::mapSetName))))
-                .then(Commands.literal("team").requires(s -> s.hasPermission(2))
-                        .then(Commands.literal("status").executes(SFGameCommands::teamStatus))
-                        .then(Commands.literal("bind")
-                                .then(Commands.literal("red").then(Commands.argument("team", StringArgumentType.word())
-                                        .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.RED))))
-                                .then(Commands.literal("blue").then(Commands.argument("team", StringArgumentType.word())
-                                        .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.BLUE))))
-                                .then(Commands.literal("yellow").then(Commands.argument("team", StringArgumentType.word())
-                                        .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.YELLOW))))
-                                .then(Commands.literal("green").then(Commands.argument("team", StringArgumentType.word())
-                                        .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.GREEN)))))
-                        .then(Commands.literal("set").then(Commands.argument("players", EntityArgument.players())
-                                .then(Commands.literal("red").executes(c -> setTeam(c, TeamSide.RED)))
-                                .then(Commands.literal("blue").executes(c -> setTeam(c, TeamSide.BLUE)))
-                                .then(Commands.literal("yellow").executes(c -> setTeam(c, TeamSide.YELLOW)))
-                                .then(Commands.literal("green").executes(c -> setTeam(c, TeamSide.GREEN)))
-                                .then(Commands.literal("random").executes(c -> setTeam(c, TeamSide.NONE)))))
-                        // Also accept the natural `/team set random @a` order;
-                        // the documented players-first form remains supported.
-                        .then(Commands.literal("random").then(Commands.argument("players", EntityArgument.players())
-                                .executes(c -> setTeam(c, TeamSide.NONE))))
-                        .then(Commands.literal("remove").then(Commands.argument("players", EntityArgument.players())
-                                .executes(SFGameCommands::removeTeam))))
+                .then(teamCommands())
                 .then(ruleCommands("rule", buildContext))
                 .then(Commands.literal("class").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("reload").executes(SFGameCommands::classReload))
@@ -235,8 +242,103 @@ public final class SFGameCommands {
                                         .executes(SFGameCommands::classSetCaptain)))))
                 .then(shopCommands())
                 .then(supplyCommands().requires(source -> source.hasPermission(2)))
-                .then(sectorCommands())
+                .then(sectorCommands().requires(source -> source.hasPermission(2)))
                 .then(captainCommands()));
+    }
+
+    static LiteralArgumentBuilder<CommandSourceStack> joinNowCommand() {
+        return Commands.literal("joinnow").requires(s -> s.hasPermission(2))
+                .then(Commands.argument("players", EntityArgument.players()).executes(SFGameCommands::joinNow));
+    }
+
+    static LiteralArgumentBuilder<CommandSourceStack> teamCommands() {
+        return Commands.literal("team").requires(s -> s.hasPermission(2))
+                .then(Commands.literal("status").executes(SFGameCommands::teamStatus))
+                .then(joinTeamCommand())
+                .then(Commands.literal("bind")
+                        .then(Commands.literal("red").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.RED))))
+                        .then(Commands.literal("blue").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.BLUE))))
+                        .then(Commands.literal("yellow").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.YELLOW))))
+                        .then(Commands.literal("green").then(Commands.argument("team", StringArgumentType.word())
+                                .suggests(TEAM_SUGGESTIONS).executes(c -> bindTeam(c, TeamSide.GREEN)))))
+                .then(Commands.literal("set").then(Commands.argument("players", EntityArgument.players())
+                        .then(Commands.literal("red").executes(c -> setTeam(c, TeamSide.RED)))
+                        .then(Commands.literal("blue").executes(c -> setTeam(c, TeamSide.BLUE)))
+                        .then(Commands.literal("yellow").executes(c -> setTeam(c, TeamSide.YELLOW)))
+                        .then(Commands.literal("green").executes(c -> setTeam(c, TeamSide.GREEN)))
+                        .then(Commands.literal("random").executes(c -> setTeam(c, TeamSide.NONE)))))
+                .then(Commands.literal("remove").then(Commands.argument("players", EntityArgument.players())
+                        .executes(SFGameCommands::removeTeam)));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> joinTeamCommand() {
+        LiteralArgumentBuilder<CommandSourceStack> join = Commands.literal("join");
+        join.then(Commands.argument("players", EntityArgument.players())
+                .then(Commands.literal("red").executes(c -> setTeam(c, TeamSide.RED)))
+                .then(Commands.literal("blue").executes(c -> setTeam(c, TeamSide.BLUE)))
+                .then(Commands.literal("yellow").executes(c -> setTeam(c, TeamSide.YELLOW)))
+                .then(Commands.literal("green").executes(c -> setTeam(c, TeamSide.GREEN)))
+                .then(Commands.literal("random").executes(c -> setTeam(c, TeamSide.NONE))));
+        join.then(Commands.literal("red").then(Commands.argument("players", EntityArgument.players())
+                .executes(c -> setTeam(c, TeamSide.RED))));
+        join.then(Commands.literal("blue").then(Commands.argument("players", EntityArgument.players())
+                .executes(c -> setTeam(c, TeamSide.BLUE))));
+        join.then(Commands.literal("yellow").then(Commands.argument("players", EntityArgument.players())
+                .executes(c -> setTeam(c, TeamSide.YELLOW))));
+        join.then(Commands.literal("green").then(Commands.argument("players", EntityArgument.players())
+                .executes(c -> setTeam(c, TeamSide.GREEN))));
+        join.then(Commands.literal("random").then(Commands.argument("players", EntityArgument.players())
+                .executes(c -> setTeam(c, TeamSide.NONE))));
+        return join;
+    }
+
+    static LiteralArgumentBuilder<CommandSourceStack> pointCommands() {
+        return Commands.literal("point")
+                .then(Commands.literal("add")
+                        .then(Commands.literal("box")
+                                .executes(SFGameCommands::pointAddBoxAuto)
+                                .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                                        .executes(SFGameCommands::pointAddBoxFullAuto)
+                                        .then(Commands.argument("point", StringArgumentType.word())
+                                                .suggests(NEW_POINT_ID_SUGGESTIONS)
+                                                .executes(SFGameCommands::pointAddBoxFull)))
+                                .then(Commands.argument("point", StringArgumentType.word())
+                                        .suggests(NEW_POINT_ID_SUGGESTIONS)
+                                        .executes(SFGameCommands::pointAddBox)
+                                        .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                                                .executes(SFGameCommands::pointAddBoxFull))))
+                        .then(Commands.literal("square")
+                                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                        .executes(SFGameCommands::pointAddSquareAuto))
+                                .then(Commands.argument("point", StringArgumentType.word())
+                                        .suggests(NEW_POINT_ID_SUGGESTIONS)
+                                        .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                                .executes(SFGameCommands::pointAddSquare)))))
+                .then(Commands.literal("set")
+                        .then(Commands.literal("box").then(Commands.argument("point", StringArgumentType.word())
+                                .executes(SFGameCommands::pointSetBox)))
+                        .then(Commands.literal("center").then(Commands.argument("point", StringArgumentType.word())
+                                .executes(SFGameCommands::pointSetCenter)))
+                        .then(Commands.literal("radius").then(Commands.argument("point", StringArgumentType.word())
+                                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                        .executes(SFGameCommands::pointSetRadius))))
+                        .then(Commands.literal("height").then(Commands.argument("point", StringArgumentType.word())
+                                .then(Commands.literal("full").executes(c -> pointSetHeight(c, true)))
+                                .then(Commands.argument("minY", IntegerArgumentType.integer(-2048, 2048))
+                                        .then(Commands.argument("maxY", IntegerArgumentType.integer(-2048, 2048))
+                                                .executes(c -> pointSetHeight(c, false))))))
+                        .then(Commands.literal("order").then(Commands.argument("point", StringArgumentType.word())
+                                .then(Commands.argument("order", IntegerArgumentType.integer(1, 16))
+                                        .executes(SFGameCommands::pointSetOrder)))))
+                .then(Commands.literal("list").executes(SFGameCommands::pointList))
+                .then(Commands.literal("status").then(Commands.argument("point", StringArgumentType.word())
+                        .executes(SFGameCommands::pointStatus)))
+                .then(Commands.literal("remove").then(Commands.argument("point", StringArgumentType.word())
+                        .executes(SFGameCommands::pointRemove)))
+                .then(Commands.literal("clear").executes(SFGameCommands::pointClear));
     }
 
     static LiteralArgumentBuilder<CommandSourceStack> spawnCommands() {
@@ -244,27 +346,53 @@ public final class SFGameCommands {
                 .then(Commands.literal("setdefault")
                         .then(Commands.literal("lobby").executes(SFGameCommands::setDefaultLobby)))
                 .then(Commands.literal("set")
-                        .then(Commands.literal("lobby").executes(c -> setPosition(c, "lobby")))
-                        .then(Commands.literal("red").executes(c -> setPosition(c, "red")))
-                        .then(Commands.literal("blue").executes(c -> setPosition(c, "blue")))
-                        .then(Commands.literal("yellow").executes(c -> setPosition(c, "yellow")))
-                        .then(Commands.literal("green").executes(c -> setPosition(c, "green"))))
+                        .then(Commands.literal("dot")
+                                .then(Commands.literal("lobby").executes(c -> setPosition(c, "lobby")))
+                                .then(Commands.literal("red").executes(c -> setPosition(c, "red")))
+                                .then(Commands.literal("blue").executes(c -> setPosition(c, "blue")))
+                                .then(Commands.literal("yellow").executes(c -> setPosition(c, "yellow")))
+                                .then(Commands.literal("green").executes(c -> setPosition(c, "green"))))
+                        .then(Commands.literal("region")
+                                .then(Commands.literal("add").then(Commands.argument("team", StringArgumentType.word())
+                                        .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionAdd)))
+                                .then(Commands.literal("list").then(Commands.argument("team", StringArgumentType.word())
+                                        .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionList)))
+                                .then(Commands.literal("remove").then(Commands.argument("team", StringArgumentType.word())
+                                        .suggests(SUPPLY_TEAM_SUGGESTIONS)
+                                        .then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                                .executes(SFGameCommands::spawnRegionRemove))))
+                                .then(Commands.literal("clear").then(Commands.argument("team", StringArgumentType.word())
+                                        .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionClear)))))
+                .then(Commands.literal("team")
+                        .then(Commands.argument("team", StringArgumentType.word()).suggests(SUPPLY_TEAM_SUGGESTIONS)
+                                .then(Commands.literal("add")
+                                        .then(Commands.literal("dot").executes(SFGameCommands::teamSpawnAddDot))
+                                        .then(Commands.literal("box")
+                                                .executes(context -> teamSpawnAddBox(context, false))
+                                                .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                                                        .executes(context -> teamSpawnAddBox(context, true))))
+                                        .then(Commands.literal("square")
+                                                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                                        .executes(SFGameCommands::teamSpawnAddSquare))))
+                                .then(Commands.literal("list").executes(SFGameCommands::teamSpawnList))
+                                .then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                        .executes(SFGameCommands::teamSpawnRemove)))
+                                .then(Commands.literal("clear").executes(SFGameCommands::teamSpawnClear))))
+                .then(Commands.literal("sector")
+                        .then(Commands.argument("sector", StringArgumentType.word()).suggests(SECTOR_SUGGESTIONS)
+                                .then(sectorSpawnRoleCommands("attacker", true))
+                                .then(sectorSpawnRoleCommands("defender", false))))
+                .then(Commands.literal("point")
+                        .then(Commands.argument("sector", StringArgumentType.word()).suggests(SECTOR_SUGGESTIONS)
+                                .then(Commands.argument("point", StringArgumentType.word())
+                                        .then(Commands.argument("team", StringArgumentType.word()).suggests(SUPPLY_TEAM_SUGGESTIONS)
+                                                .then(pointRespawnSlotCommands(false))
+                                                .then(pointRespawnSlotCommands(true))))))
                 .then(Commands.literal("list")
                         .then(Commands.literal("red").executes(c -> spawnList(c, TeamSide.RED)))
                         .then(Commands.literal("blue").executes(c -> spawnList(c, TeamSide.BLUE)))
                         .then(Commands.literal("yellow").executes(c -> spawnList(c, TeamSide.YELLOW)))
                         .then(Commands.literal("green").executes(c -> spawnList(c, TeamSide.GREEN))))
-                .then(Commands.literal("region")
-                        .then(Commands.literal("add").then(Commands.argument("team", StringArgumentType.word())
-                                .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionAdd)))
-                        .then(Commands.literal("list").then(Commands.argument("team", StringArgumentType.word())
-                                .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionList)))
-                        .then(Commands.literal("remove").then(Commands.argument("team", StringArgumentType.word())
-                                .suggests(SUPPLY_TEAM_SUGGESTIONS)
-                                .then(Commands.argument("index", IntegerArgumentType.integer(1))
-                                        .executes(SFGameCommands::spawnRegionRemove))))
-                        .then(Commands.literal("clear").then(Commands.argument("team", StringArgumentType.word())
-                                .suggests(SUPPLY_TEAM_SUGGESTIONS).executes(SFGameCommands::spawnRegionClear))))
                 .then(Commands.literal("remove")
                         .then(Commands.literal("red").then(Commands.argument("index", IntegerArgumentType.integer(1))
                                 .executes(c -> spawnRemove(c, TeamSide.RED))))
@@ -326,39 +454,39 @@ public final class SFGameCommands {
                 .then(Commands.literal("status").executes(SFGameCommands::breakthroughStatus));
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> breakthroughVehicleCommands() {
+    static LiteralArgumentBuilder<CommandSourceStack> breakthroughVehicleCommands() {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("vehicle");
         root.then(Commands.literal("add")
-                .then(Commands.argument("id", StringArgumentType.word())
-                        .then(Commands.argument("entity", ResourceLocationArgument.id()).suggests(ENTITY_TYPE_SUGGESTIONS)
-                                .then(Commands.argument("role", StringArgumentType.word()).suggests(VEHICLE_ROLE_SUGGESTIONS)
-                                        .then(Commands.argument("respawnSeconds", IntegerArgumentType.integer(1, 3600))
-                                                .executes(SFGameCommands::breakthroughVehicleAdd))))));
+                .then(Commands.argument("entity", ResourceLocationArgument.id()).suggests(ENTITY_TYPE_SUGGESTIONS)
+                        .then(Commands.argument("role", StringArgumentType.word()).suggests(VEHICLE_ROLE_SUGGESTIONS)
+                                .executes(SFGameCommands::breakthroughVehicleAddDefault)
+                                .then(Commands.argument("respawnSeconds", IntegerArgumentType.integer(1, 3600))
+                                        .executes(SFGameCommands::breakthroughVehicleAdd)))));
         root.then(Commands.literal("set")
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
-                        .executes(SFGameCommands::breakthroughVehicleSetPosition))
-                .then(Commands.literal("entity")
-                        .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
+                        .executes(SFGameCommands::breakthroughVehicleSetPosition)
+                        .then(Commands.literal("entity")
                                 .then(Commands.argument("entity", ResourceLocationArgument.id()).suggests(ENTITY_TYPE_SUGGESTIONS)
-                                        .executes(SFGameCommands::breakthroughVehicleSetEntity))))
-                .then(Commands.literal("role")
-                        .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
+                                        .executes(SFGameCommands::breakthroughVehicleSetEntity)))
+                        .then(Commands.literal("role")
                                 .then(Commands.argument("role", StringArgumentType.word()).suggests(VEHICLE_ROLE_SUGGESTIONS)
-                                        .executes(SFGameCommands::breakthroughVehicleSetRole))))
-                .then(Commands.literal("interval")
-                        .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
+                                        .executes(SFGameCommands::breakthroughVehicleSetRole)))
+                        .then(Commands.literal("interval")
                                 .then(Commands.argument("respawnSeconds", IntegerArgumentType.integer(1, 3600))
-                                        .executes(SFGameCommands::breakthroughVehicleSetInterval))))
-                .then(Commands.literal("offset")
-                        .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
+                                        .executes(SFGameCommands::breakthroughVehicleSetInterval)))
+                        .then(Commands.literal("health")
+                                .then(Commands.literal("default").executes(SFGameCommands::breakthroughVehicleClearHealth))
+                                .then(Commands.argument("health", DoubleArgumentType.doubleArg(
+                                                BreakthroughVehicleDefinition.MIN_HEALTH,
+                                                BreakthroughVehicleDefinition.MAX_HEALTH))
+                                        .executes(SFGameCommands::breakthroughVehicleSetHealth)))
+                        .then(Commands.literal("offset")
                                 .then(Commands.argument("yOffset", DoubleArgumentType.doubleArg(-64.0D, 64.0D))
-                                        .executes(SFGameCommands::breakthroughVehicleSetOffset))))
-                .then(Commands.literal("energy")
-                        .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
+                                        .executes(SFGameCommands::breakthroughVehicleSetOffset)))
+                        .then(Commands.literal("energy")
                                 .then(Commands.argument("percent", IntegerArgumentType.integer(0, 100))
-                                        .executes(SFGameCommands::breakthroughVehicleSetEnergy))))
-                .then(Commands.literal("ammo")
-                        .then(Commands.argument("id", StringArgumentType.word()).suggests(BREAKTHROUGH_VEHICLE_SUGGESTIONS)
+                                        .executes(SFGameCommands::breakthroughVehicleSetEnergy)))
+                        .then(Commands.literal("ammo")
                                 .then(Commands.literal("none").executes(SFGameCommands::breakthroughVehicleClearAmmo))
                                 .then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_SUGGESTIONS)
                                         .then(Commands.argument("count", IntegerArgumentType.integer(1,
@@ -473,32 +601,21 @@ public final class SFGameCommands {
                                 .executes(context -> supplyList(context,
                                         TeamSide.fromId(StringArgumentType.getString(context, "team"))))))
                 .then(Commands.literal("push")
-                        .then(Commands.literal("preset")
-                                .then(Commands.argument("team", StringArgumentType.word())
-                                        .suggests(SUPPLY_TEAM_SUGGESTIONS)
-                                        .then(Commands.argument("offerId", StringArgumentType.word())
-                                                .suggests(SUPPLY_PRESET_SUGGESTIONS)
-                                                .executes(context -> supplyPushPreset(context, 1))
-                                                .then(Commands.argument("quantity", IntegerArgumentType.integer(1, 100_000))
-                                                        .executes(context -> supplyPushPreset(context,
-                                                                IntegerArgumentType.getInteger(context, "quantity")))))))
                         .then(Commands.literal("item")
                                 .then(Commands.argument("team", StringArgumentType.word())
                                         .suggests(SUPPLY_TEAM_SUGGESTIONS)
-                                        .then(Commands.argument("offerId", StringArgumentType.word())
-                                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
-                                                        .then(Commands.argument("quantity", IntegerArgumentType.integer(1, 100_000))
-                                                                .then(Commands.argument("item", StringArgumentType.greedyString())
-                                                                        .suggests(ITEM_SUGGESTIONS)
-                                                                        .executes(SFGameCommands::supplyPushItem)))))))
+                                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
+                                                .then(Commands.argument("quantity", IntegerArgumentType.integer(1, 100_000))
+                                                        .then(Commands.argument("item", StringArgumentType.greedyString())
+                                                                .suggests(ITEM_SUGGESTIONS)
+                                                                .executes(SFGameCommands::supplyPushItem))))))
                         .then(Commands.literal("elite")
                                 .then(Commands.argument("team", StringArgumentType.word())
                                         .suggests(SUPPLY_TEAM_SUGGESTIONS)
-                                        .then(Commands.argument("offerId", StringArgumentType.word())
-                                                .then(Commands.argument("classId", StringArgumentType.word())
-                                                        .suggests(ELITE_CLASS_SUGGESTIONS)
-                                                        .then(Commands.argument("quantity", IntegerArgumentType.integer(1, 100_000))
-                                                                .executes(SFGameCommands::supplyPushElite)))))))
+                                        .then(Commands.argument("classId", StringArgumentType.word())
+                                                .suggests(ELITE_CLASS_SUGGESTIONS)
+                                                .then(Commands.argument("quantity", IntegerArgumentType.integer(1, 100_000))
+                                                        .executes(SFGameCommands::supplyPushElite))))))
                 .then(Commands.literal("remove")
                         .then(Commands.argument("team", StringArgumentType.word())
                                 .suggests(SUPPLY_TEAM_SUGGESTIONS)
@@ -519,7 +636,7 @@ public final class SFGameCommands {
                 .then(mapBuildCommands(buildContext))
                 .then(Commands.literal("list").executes(SFGameCommands::rulesList))
                 .then(Commands.literal("reset").executes(SFGameCommands::rulesReset))
-                .then(Commands.literal("inherit").then(Commands.argument("parent", StringArgumentType.word())
+                .then(Commands.literal("inherit").then(Commands.argument("parents", StringArgumentType.greedyString())
                         .suggests(RULE_PARENT_SUGGESTIONS).executes(SFGameCommands::rulesInherit)))
                 .then(Commands.literal("get").then(Commands.argument("key", StringArgumentType.word())
                         .suggests(RULE_SUGGESTIONS).executes(SFGameCommands::rulesGet)))
@@ -550,7 +667,7 @@ public final class SFGameCommands {
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkCtfEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        (first ? CTF_POS_1 : CTF_POS_2).put(player.getUUID(), ArenaPosition.from(player));
+        updateSelection(player, ArenaPosition.from(player), first);
         return success(context, "Set CTF pos" + (first ? "1" : "2"));
     }
 
@@ -576,7 +693,7 @@ public final class SFGameCommands {
                     IntegerArgumentType.getInteger(context, "radius"));
             else {
                 ServerPlayer player = context.getSource().getPlayerOrException();
-                ArenaPosition first = CTF_POS_1.get(player.getUUID()), second = CTF_POS_2.get(player.getUUID());
+                ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
                 if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
                 if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
                 region = selectedBlockBox(first, second, null, null);
@@ -609,7 +726,7 @@ public final class SFGameCommands {
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkCtfEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        ArenaPosition first = CTF_POS_1.get(player.getUUID()), second = CTF_POS_2.get(player.getUUID());
+        ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
         CaptureRegion region = selectedBlockBox(first, second, null, null);
@@ -638,7 +755,7 @@ public final class SFGameCommands {
 
     private static int ctfForwardSetBox(CommandContext<CommandSourceStack> context) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkCtfEdit(context)) return 0;
-        ServerPlayer player = context.getSource().getPlayerOrException(); ArenaPosition first = CTF_POS_1.get(player.getUUID()), second = CTF_POS_2.get(player.getUUID());
+        ServerPlayer player = context.getSource().getPlayerOrException(); ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
         return ctfReplaceForward(context, old -> old.withRegion(selectedBlockBox(
@@ -708,14 +825,14 @@ public final class SFGameCommands {
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkCtfEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        (first ? CTF_POS_1 : CTF_POS_2).put(player.getUUID(), ArenaPosition.from(player));
+        updateSelection(player, ArenaPosition.from(player), first);
         return success(context, "Set CTF build pos" + (first ? "1" : "2"));
     }
 
     private static int ctfBuildSetBox(CommandContext<CommandSourceStack> context, boolean fullHeight)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkMapBuildEdit(context)) return 0;
-        ServerPlayer player = context.getSource().getPlayerOrException(); ArenaPosition first = CTF_POS_1.get(player.getUUID()), second = CTF_POS_2.get(player.getUUID());
+        ServerPlayer player = context.getSource().getPlayerOrException(); ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Build corners must be in the same dimension");
         var config = SFGameSavedData.get(context.getSource().getServer()).activeMap();
@@ -881,17 +998,9 @@ public final class SFGameCommands {
         return count;
     }
 
-    private static int supplyPushPreset(CommandContext<CommandSourceStack> context, int quantity) {
-        TeamSide side = supplyTeam(context);
-        String offerId = StringArgumentType.getString(context, "offerId");
-        return side != TeamSide.NONE && MatchManager.get().pushSupplyPreset(side, offerId, quantity)
-                ? success(context, "Published " + quantity + " " + offerId + " for " + side.id())
-                : failure(context, "Could not publish supply preset");
-    }
-
     private static int supplyPushItem(CommandContext<CommandSourceStack> context) {
         TeamSide side = supplyTeam(context);
-        String offerId = StringArgumentType.getString(context, "offerId");
+        String offerId = com.sfgame.data.SFGameId.newUuid();
         int count = IntegerArgumentType.getInteger(context, "count");
         int quantity = IntegerArgumentType.getInteger(context, "quantity");
         String item = StringArgumentType.getString(context, "item");
@@ -902,7 +1011,7 @@ public final class SFGameCommands {
 
     private static int supplyPushElite(CommandContext<CommandSourceStack> context) {
         TeamSide side = supplyTeam(context);
-        String offerId = StringArgumentType.getString(context, "offerId");
+        String offerId = com.sfgame.data.SFGameId.newUuid();
         String classId = StringArgumentType.getString(context, "classId");
         int quantity = IntegerArgumentType.getInteger(context, "quantity");
         return side != TeamSide.NONE && MatchManager.get().pushSupplyElite(side, offerId, classId, quantity)
@@ -961,63 +1070,105 @@ public final class SFGameCommands {
         return true;
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> sectorCommands() {
+    static LiteralArgumentBuilder<CommandSourceStack> sectorCommands() {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("sector");
-        root.requires(source -> source.hasPermission(2));
-        root.then(Commands.literal("add").then(Commands.argument("sector", StringArgumentType.word()).executes(SFGameCommands::sectorAdd)));
+        root.then(Commands.literal("add")
+                .executes(SFGameCommands::sectorAddAuto)
+                .then(Commands.argument("sector", StringArgumentType.word()).suggests(NEW_SECTOR_ID_SUGGESTIONS)
+                        .executes(SFGameCommands::sectorAdd)));
         root.then(Commands.literal("set").then(Commands.literal("order").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS)
                 .then(Commands.argument("order", IntegerArgumentType.integer(1, 16)).executes(SFGameCommands::sectorSetOrder)))));
         root.then(Commands.literal("list").executes(SFGameCommands::sectorList));
-        root.then(Commands.literal("status").then(Commands.argument("sector", StringArgumentType.word()).executes(SFGameCommands::sectorStatus)));
-        root.then(Commands.literal("remove").then(Commands.argument("sector", StringArgumentType.word()).executes(SFGameCommands::sectorRemove)));
+        root.then(Commands.literal("status").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS).executes(SFGameCommands::sectorStatus)));
+        root.then(Commands.literal("remove").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS).executes(SFGameCommands::sectorRemove)));
         root.then(Commands.literal("clear").executes(SFGameCommands::sectorClear));
 
         LiteralArgumentBuilder<CommandSourceStack> point = Commands.literal("point");
         LiteralArgumentBuilder<CommandSourceStack> pointAdd = Commands.literal("add");
         pointAdd.then(Commands.literal("box").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.argument("point", StringArgumentType.word()).executes(SFGameCommands::sectorPointAddBox))));
-        pointAdd.then(Commands.literal("square").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS)
+                .executes(SFGameCommands::sectorPointAddBoxAuto)
+                .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                        .executes(SFGameCommands::sectorPointAddBoxFullAuto)
+                        .then(Commands.argument("point", StringArgumentType.word())
+                                .suggests(NEW_SECTOR_POINT_ID_SUGGESTIONS)
+                                .executes(SFGameCommands::sectorPointAddBoxFull)))
                 .then(Commands.argument("point", StringArgumentType.word())
-                        .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256)).executes(SFGameCommands::sectorPointAddSquare)))));
+                        .suggests(NEW_SECTOR_POINT_ID_SUGGESTIONS)
+                        .executes(SFGameCommands::sectorPointAddBox)
+                        .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                                .executes(SFGameCommands::sectorPointAddBoxFull)))));
+        pointAdd.then(Commands.literal("square").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS)
+                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                        .executes(SFGameCommands::sectorPointAddSquareAuto))
+                .then(Commands.argument("point", StringArgumentType.word())
+                        .suggests(NEW_SECTOR_POINT_ID_SUGGESTIONS)
+                        .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                .executes(SFGameCommands::sectorPointAddSquare)))));
         point.then(pointAdd);
         LiteralArgumentBuilder<CommandSourceStack> pointSet = Commands.literal("set");
         pointSet.then(Commands.literal("box").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.argument("point", StringArgumentType.word()).executes(SFGameCommands::sectorPointSetBox))));
-        pointSet.then(Commands.literal("radius").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS)
                 .then(Commands.argument("point", StringArgumentType.word())
-                        .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256)).executes(SFGameCommands::sectorPointSetRadius)))));
+                        .executes(SFGameCommands::sectorPointSetBox))));
+        pointSet.then(Commands.literal("radius").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS)
+                .then(Commands.argument("point", StringArgumentType.word())
+                        .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                .executes(SFGameCommands::sectorPointSetRadius)))));
         pointSet.then(Commands.literal("height").then(Commands.argument("sector", StringArgumentType.word())
+                .suggests(SECTOR_SUGGESTIONS)
                 .then(Commands.argument("point", StringArgumentType.word())
                         .then(Commands.literal("full").executes(context -> sectorPointSetHeight(context, true)))
                         .then(Commands.argument("minY", IntegerArgumentType.integer(-2048, 2048))
                                 .then(Commands.argument("maxY", IntegerArgumentType.integer(-2048, 2048))
                                         .executes(context -> sectorPointSetHeight(context, false)))))));
-        pointSet.then(Commands.literal("respawn").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.argument("point", StringArgumentType.word())
-                        .then(Commands.literal("inside").executes(context -> sectorPointSetRespawn(context, false)))
-                        .then(Commands.literal("nearby").executes(context -> sectorPointSetRespawn(context, true))))));
         point.then(pointSet);
         point.then(Commands.literal("remove").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.argument("point", StringArgumentType.word()).executes(SFGameCommands::sectorPointRemove))));
+                .suggests(SECTOR_SUGGESTIONS)
+                .then(Commands.argument("point", StringArgumentType.word())
+                        .executes(SFGameCommands::sectorPointRemove))));
         root.then(point);
 
-        LiteralArgumentBuilder<CommandSourceStack> spawn = Commands.literal("spawn");
-        spawn.then(Commands.literal("add").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.literal("attacker").executes(context -> sectorSpawnAdd(context, true)))
-                .then(Commands.literal("defender").executes(context -> sectorSpawnAdd(context, false)))));
-        spawn.then(Commands.literal("list").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.literal("attacker").executes(context -> sectorSpawnList(context, true)))
-                .then(Commands.literal("defender").executes(context -> sectorSpawnList(context, false)))));
-        spawn.then(Commands.literal("remove").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.literal("attacker").then(Commands.argument("index", IntegerArgumentType.integer(1))
-                        .executes(context -> sectorSpawnRemove(context, true))))
-                .then(Commands.literal("defender").then(Commands.argument("index", IntegerArgumentType.integer(1))
-                        .executes(context -> sectorSpawnRemove(context, false))))));
-        spawn.then(Commands.literal("clear").then(Commands.argument("sector", StringArgumentType.word())
-                .then(Commands.literal("attacker").executes(context -> sectorSpawnClear(context, true)))
-                .then(Commands.literal("defender").executes(context -> sectorSpawnClear(context, false)))));
-        root.then(spawn);
         return root;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> sectorSpawnRoleCommands(String role, boolean attacker) {
+        return Commands.literal(role)
+                .then(Commands.literal("add")
+                        .then(Commands.literal("dot").executes(context -> sectorSpawnTargetAddDot(context, attacker)))
+                        .then(Commands.literal("box")
+                                .executes(context -> sectorSpawnTargetAddBox(context, attacker, false))
+                                .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                                        .executes(context -> sectorSpawnTargetAddBox(context, attacker, true))))
+                        .then(Commands.literal("square")
+                                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                        .executes(context -> sectorSpawnTargetAddSquare(context, attacker)))))
+                .then(Commands.literal("list").executes(context -> sectorSpawnTargetList(context, attacker)))
+                .then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                        .executes(context -> sectorSpawnTargetRemove(context, attacker))))
+                .then(Commands.literal("clear").executes(context -> sectorSpawnTargetClear(context, attacker)));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> pointRespawnSlotCommands(boolean nearby) {
+        return Commands.literal(nearby ? "nearby" : "inside")
+                .then(Commands.literal("add")
+                        .then(Commands.literal("dot").executes(context -> pointRespawnTargetAddDot(context, nearby)))
+                        .then(Commands.literal("box")
+                                .executes(context -> pointRespawnTargetAddBox(context, nearby, false))
+                                .then(Commands.argument("full", FULL_FLAG_ARGUMENT)
+                                        .executes(context -> pointRespawnTargetAddBox(context, nearby, true))))
+                        .then(Commands.literal("square")
+                                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 256))
+                                        .executes(context -> pointRespawnTargetAddSquare(context, nearby)))))
+                .then(Commands.literal("list").executes(context -> pointRespawnTargetList(context, nearby)))
+                .then(Commands.literal("remove").then(Commands.argument("index", IntegerArgumentType.integer(1))
+                        .executes(context -> pointRespawnTargetRemove(context, nearby))))
+                .then(Commands.literal("clear").executes(context -> pointRespawnTargetClear(context, nearby)));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> captainCommands() {
@@ -1053,8 +1204,8 @@ public final class SFGameCommands {
                 + ", mode=" + data.selectedMode() + ", map=" + data.selectedMap()
                 + ", devMode=" + data.devMode()
                 + ", arenaConfigured=" + data.isArenaConfigured());
-        List<String> errors = manager.validateStart();
-        errors.forEach(error -> context.getSource().sendFailure(Component.literal(error)));
+        List<StartIssue> errors = manager.validateStartIssues();
+        sendStartIssues(context, errors);
         return errors.isEmpty() ? 1 : 0;
     }
 
@@ -1187,12 +1338,41 @@ public final class SFGameCommands {
     }
 
     private static int start(CommandContext<CommandSourceStack> context) {
-        List<String> errors = MatchManager.get().validateStart();
+        List<StartIssue> errors = MatchManager.get().validateStartIssues();
         if (!errors.isEmpty()) {
-            errors.forEach(error -> context.getSource().sendFailure(Component.literal(error)));
+            sendStartIssues(context, errors);
             return 0;
         }
         return MatchManager.get().start() ? success(context, "Match countdown started") : failure(context, "Match cannot start in the current phase");
+    }
+
+    /** Renders missing-config errors with a click-to-fill chat command on the player's chat bar. */
+    static void sendStartIssues(CommandContext<CommandSourceStack> context, List<StartIssue> issues) {
+        boolean clickable = context.getSource().getPlayer() != null;
+        for (StartIssue issue : issues) {
+            context.getSource().sendFailure(startIssueComponent(issue, clickable));
+        }
+    }
+
+    static Component startIssueComponent(StartIssue issue, boolean clickable) {
+        Component message = Component.literal(issue.message()).withStyle(net.minecraft.ChatFormatting.RED);
+        if (issue.hasSuggestion()) {
+            if (clickable) {
+                ClickEvent click = new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, issue.suggestedCommand());
+                HoverEvent hover = new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                        Component.literal("填入聊天栏: " + issue.suggestedCommand()));
+                Component quick = Component.literal(" [快速生成]").withStyle(style -> style
+                        .withColor(net.minecraft.ChatFormatting.AQUA)
+                        .withUnderlined(true)
+                        .withClickEvent(click)
+                        .withHoverEvent(hover));
+                message = message.copy().append(quick);
+            } else {
+                message = message.copy().append(Component.literal(" (" + issue.suggestedCommand() + ")")
+                        .withStyle(net.minecraft.ChatFormatting.GRAY));
+            }
+        }
+        return message;
     }
 
     private static int stop(CommandContext<CommandSourceStack> context) {
@@ -1232,9 +1412,18 @@ public final class SFGameCommands {
     }
 
     private static int joinNow(CommandContext<CommandSourceStack> context) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(context, "player");
-        return MatchManager.get().joinNow(player) ? success(context, player.getGameProfile().getName() + " may join now")
-                : failure(context, "Could not immediately join that player");
+        Collection<ServerPlayer> players = EntityArgument.getPlayers(context, "players");
+        MatchManager manager = MatchManager.get();
+        int joined = 0;
+        List<String> failed = new ArrayList<>();
+        for (ServerPlayer player : players) {
+            if (manager.joinNow(player)) joined++;
+            else failed.add(player.getGameProfile().getName());
+        }
+        if (joined == 0) return failure(context, "Could not immediately join any selected player");
+        String detail = "Joined " + joined + " player(s) immediately";
+        if (!failed.isEmpty()) detail += "; failed: " + String.join(", ", failed);
+        return success(context, detail);
     }
 
     private static int setPosition(CommandContext<CommandSourceStack> context, String type) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -1279,13 +1468,11 @@ public final class SFGameCommands {
 
     private static int spawnList(CommandContext<CommandSourceStack> context, TeamSide side) {
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        List<ArenaPosition> positions = data.spawns(side);
-        List<BoxCaptureRegion> regions = data.spawnRegions(side);
-        send(context, side + " spawns for " + data.selectedMode() + "/" + data.selectedMap() + ": "
-                + positions.size() + " point(s), " + regions.size() + " region(s)");
-        for (int i = 0; i < positions.size(); i++) send(context, (i + 1) + ": " + positionText(positions.get(i)));
-        for (int i = 0; i < regions.size(); i++) send(context, "region " + (i + 1) + ": " + regionText(regions.get(i)));
-        return positions.size() + regions.size();
+        List<SpawnTarget> targets = data.spawnTargets(side);
+        send(context, side.id() + " spawn targets for " + data.selectedMode() + "/" + data.selectedMap()
+                + ": " + targets.size());
+        for (int i = 0; i < targets.size(); i++) send(context, (i + 1) + ": " + targetText(targets.get(i)));
+        return targets.size();
     }
 
     private static int spawnRegionAdd(CommandContext<CommandSourceStack> context)
@@ -1300,13 +1487,15 @@ public final class SFGameCommands {
         ArenaPosition second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         try {
-            data.addSpawnRegion(side, selectedBlockBox(first, second, null, null));
+            int minY = net.minecraft.util.Mth.floor(Math.min(first.y(), second.y()));
+            int maxY = net.minecraft.util.Mth.floor(Math.max(first.y(), second.y()));
+            data.addSpawnRegion(side, selectedBlockBox(first, second, minY, maxY));
         } catch (IllegalArgumentException exception) {
             return failure(context, exception.getMessage());
         }
         dirty(context);
         return success(context, "Added " + side.id() + " spawn region #" + data.spawnRegions(side).size()
-                + "; players spawn at a random surface block inside it");
+                + "; players spawn at a random standable block inside its selected height range");
     }
 
     private static int spawnRegionList(CommandContext<CommandSourceStack> context) {
@@ -1346,58 +1535,423 @@ public final class SFGameCommands {
 
     /** Region tools reuse the selection pair that the current mode's pos1/pos2 writes. */
     private static ArenaPosition selectedRegionPosition(ServerPlayer player, boolean first) {
-        boolean pointSelection = modeUsesPointSelection(player.server);
-        return pointSelection ? (first ? POINT_POS_1 : POINT_POS_2).get(player.getUUID())
-                : (first ? CTF_POS_1 : CTF_POS_2).get(player.getUUID());
+        return SelectionState.get(player.server, player.getUUID(), first);
     }
 
-    private static boolean modeUsesPointSelection(net.minecraft.server.MinecraftServer server) {
-        String mode = SFGameSavedData.get(server).selectedMode();
-        return GameModeRegistry.DOMINATION.equals(mode) || GameModeRegistry.BREAKTHROUGH.equals(mode);
+    /** Stores a selection and immediately pushes it to the selecting player's client. */
+    private static void updateSelection(ServerPlayer player, ArenaPosition position, boolean first) {
+        SelectionState.set(player.server, player.getUUID(), position, first);
+        SFGameNetwork.sendSnapshot(player, MatchManager.get().snapshot(player));
     }
 
-    private static String regionText(BoxCaptureRegion region) {
-        return region.dimension() + " X " + net.minecraft.util.Mth.floor(region.minX()) + ".."
-                + net.minecraft.util.Mth.floor(region.maxX()) + ", Z " + net.minecraft.util.Mth.floor(region.minZ())
-                + ".." + net.minecraft.util.Mth.floor(region.maxZ());
+    /** Called by SFGameEvents when an administrator uses the wooden hoe selection tool. */
+    public static void handleSelectionTool(ServerPlayer player, BlockPos pos, boolean first) {
+        SFGameSavedData data = SFGameSavedData.get(player.server);
+        if (data.activeMap() == null) {
+            player.displayClientMessage(Component.literal("Select a map first"), true);
+            return;
+        }
+        if (!MatchManager.get().canChangeArena()) {
+            player.displayClientMessage(Component.literal("Cannot edit regions during a match"), true);
+            return;
+        }
+        ArenaPosition position = new ArenaPosition(player.level().dimension().location().toString(),
+                pos.getX(), pos.getY(), pos.getZ(), 0.0F, 0.0F);
+        updateSelection(player, position, first);
+        player.displayClientMessage(Component.literal("Set " + data.selectedMode() + " pos"
+                + (first ? "1" : "2") + " to " + positionText(position)), true);
     }
 
     private static int spawnRemove(CommandContext<CommandSourceStack> context, TeamSide side) {
         if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawns during a match");
         int displayIndex = IntegerArgumentType.getInteger(context, "index");
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        boolean removed = data.removeSpawn(side, displayIndex - 1);
-        if (!removed) return failure(context, "Spawn index does not exist: " + displayIndex);
+        if (!data.removeSpawnTarget(side, displayIndex - 1)) {
+            return failure(context, "Spawn target index does not exist: " + displayIndex);
+        }
         MatchManager.get().arenaSelectionChanged();
-        return success(context, "Removed " + side + " spawn #" + displayIndex);
+        return success(context, "Removed " + side.id() + " spawn target #" + displayIndex);
     }
 
     private static int spawnClear(CommandContext<CommandSourceStack> context, TeamSide side) {
         if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawns during a match");
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        int points = data.spawns(side).size();
-        int regions = data.spawnRegions(side).size();
-        data.clearSpawns(side);
-        data.clearSpawnRegions(side);
+        int count = data.spawnTargets(side).size();
+        data.clearSpawnTargets(side);
         dirty(context);
-        return success(context, "Cleared " + points + " " + side + " spawn point(s) and " + regions + " region(s)");
+        return success(context, "Cleared " + count + " " + side.id() + " spawn target(s)");
+    }
+
+    private static TeamSide commandTeam(CommandContext<CommandSourceStack> context) {
+        return TeamSide.fromId(StringArgumentType.getString(context, "team"));
+    }
+
+    private static boolean checkTeamSpawnEdit(CommandContext<CommandSourceStack> context, TeamSide side) {
+        if (side == TeamSide.NONE) return failureBool(context, "Unknown team");
+        if (!MatchManager.get().canChangeArena()) return failureBool(context, "Cannot edit spawns during a match");
+        if (SFGameSavedData.get(context.getSource().getServer()).activeMap() == null) {
+            return failureBool(context, "Select a map first");
+        }
+        return true;
+    }
+
+    private static boolean failureBool(CommandContext<CommandSourceStack> context, String message) {
+        failure(context, message);
+        return false;
+    }
+
+    private static ArenaPosition requirePlayerPosition(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return ArenaPosition.from(context.getSource().getPlayerOrException());
+    }
+
+    private static @Nullable CaptureRegion selectedBoxForCommand(CommandContext<CommandSourceStack> context,
+                                                                  boolean full)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        ArenaPosition first = selectedRegionPosition(player, true);
+        ArenaPosition second = selectedRegionPosition(player, false);
+        if (first == null || second == null) {
+            failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
+            return null;
+        }
+        if (!first.dimension().equals(second.dimension())) {
+            failure(context, "Corners must be in the same dimension");
+            return null;
+        }
+        return selectedPointBox(first, second, full);
+    }
+
+    private static String targetText(SpawnTarget target) {
+        return target.isDot() ? positionText(target.dot()) : regionText(target.region());
+    }
+
+    private static int addTeamSpawnTarget(CommandContext<CommandSourceStack> context, TeamSide side,
+                                          SpawnTarget target, String label) {
+        if (!checkTeamSpawnEdit(context, side)) return 0;
+        try {
+            SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+            data.addSpawnTarget(side, target);
+            dirty(context);
+            return success(context, "Added " + side.id() + " " + label + " #" + data.spawnTargets(side).size()
+                    + " (" + targetText(target) + ")");
+        } catch (IllegalArgumentException exception) {
+            return failure(context, exception.getMessage());
+        }
+    }
+
+    private static int teamSpawnAddDot(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        TeamSide side = commandTeam(context);
+        if (!checkTeamSpawnEdit(context, side)) return 0;
+        return addTeamSpawnTarget(context, side, SpawnTarget.dot(requirePlayerPosition(context)), "spawn dot");
+    }
+
+    private static int teamSpawnAddBox(CommandContext<CommandSourceStack> context, boolean full)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        TeamSide side = commandTeam(context);
+        if (!checkTeamSpawnEdit(context, side)) return 0;
+        CaptureRegion region = selectedBoxForCommand(context, full);
+        if (region == null) return 0;
+        return addTeamSpawnTarget(context, side, SpawnTarget.region(region), "spawn region");
+    }
+
+    private static int teamSpawnAddSquare(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        TeamSide side = commandTeam(context);
+        if (!checkTeamSpawnEdit(context, side)) return 0;
+        ArenaPosition center = requirePlayerPosition(context);
+        int radius = IntegerArgumentType.getInteger(context, "radius");
+        return addTeamSpawnTarget(context, side,
+                SpawnTarget.region(SquareCaptureRegion.centeredAt(center, radius)), "spawn square region");
+    }
+
+    private static int teamSpawnList(CommandContext<CommandSourceStack> context) {
+        TeamSide side = commandTeam(context);
+        if (side == TeamSide.NONE) return failure(context, "Unknown team");
+        return spawnList(context, side);
+    }
+
+    private static int teamSpawnRemove(CommandContext<CommandSourceStack> context) {
+        TeamSide side = commandTeam(context);
+        if (side == TeamSide.NONE) return failure(context, "Unknown team");
+        int index = IntegerArgumentType.getInteger(context, "index");
+        if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit spawns during a match");
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        if (data.activeMap() == null) return failure(context, "Select a map first");
+        if (!data.removeSpawnTarget(side, index - 1)) return failure(context, "Spawn target index does not exist: " + index);
+        dirty(context);
+        return success(context, "Removed " + side.id() + " spawn target #" + index);
+    }
+
+    private static int teamSpawnClear(CommandContext<CommandSourceStack> context) {
+        TeamSide side = commandTeam(context);
+        if (!checkTeamSpawnEdit(context, side)) return 0;
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        int count = data.spawnTargets(side).size();
+        data.clearSpawnTargets(side);
+        dirty(context);
+        return success(context, "Cleared " + count + " " + side.id() + " spawn target(s)");
+    }
+
+    private static BreakthroughSectorDefinition breakthroughSectorForCommand(
+            CommandContext<CommandSourceStack> context, boolean edit)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (!edit ? !checkBreakthrough(context) : !checkBreakthroughEdit(context)) return null;
+        String sectorId = normalizedSectorId(context);
+        BreakthroughSectorDefinition sector = sector(context, sectorId);
+        if (sector == null) failure(context, "Unknown sector: " + sectorId);
+        return sector;
+    }
+
+    private static int addSectorSpawnTarget(CommandContext<CommandSourceStack> context,
+                                            BreakthroughSectorDefinition sector, boolean attacker,
+                                            SpawnTarget target, String label) {
+        try {
+            sector.addSpawnTarget(attacker, target);
+            dirty(context);
+            return success(context, "Added " + (attacker ? "attacker" : "defender") + " " + label + " #"
+                    + sector.spawnTargets(attacker).size() + " to sector " + sector.id()
+                    + " (" + targetText(target) + ")");
+        } catch (IllegalArgumentException exception) {
+            return failure(context, exception.getMessage());
+        }
+    }
+
+    private static int sectorSpawnTargetAddDot(CommandContext<CommandSourceStack> context, boolean attacker)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, true);
+        if (sector == null) return 0;
+        return addSectorSpawnTarget(context, sector, attacker,
+                SpawnTarget.dot(requirePlayerPosition(context)), "spawn dot");
+    }
+
+    private static int sectorSpawnTargetAddBox(CommandContext<CommandSourceStack> context, boolean attacker,
+                                               boolean full)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, true);
+        if (sector == null) return 0;
+        CaptureRegion region = selectedBoxForCommand(context, full);
+        if (region == null) return 0;
+        return addSectorSpawnTarget(context, sector, attacker, SpawnTarget.region(region), "spawn region");
+    }
+
+    private static int sectorSpawnTargetAddSquare(CommandContext<CommandSourceStack> context, boolean attacker)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, true);
+        if (sector == null) return 0;
+        ArenaPosition center = requirePlayerPosition(context);
+        int radius = IntegerArgumentType.getInteger(context, "radius");
+        return addSectorSpawnTarget(context, sector, attacker,
+                SpawnTarget.region(SquareCaptureRegion.centeredAt(center, radius)), "spawn square region");
+    }
+
+    private static int sectorSpawnTargetList(CommandContext<CommandSourceStack> context, boolean attacker)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, false);
+        if (sector == null) return 0;
+        List<SpawnTarget> targets = sector.spawnTargets(attacker);
+        send(context, "Sector " + sector.id() + " " + (attacker ? "attacker" : "defender")
+                + " spawn targets: " + targets.size());
+        for (int i = 0; i < targets.size(); i++) send(context, (i + 1) + ": " + targetText(targets.get(i)));
+        return targets.size();
+    }
+
+    private static int sectorSpawnTargetRemove(CommandContext<CommandSourceStack> context, boolean attacker)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, true);
+        if (sector == null) return 0;
+        int index = IntegerArgumentType.getInteger(context, "index");
+        if (!sector.removeSpawnTarget(attacker, index - 1)) {
+            return failure(context, "Sector spawn target index does not exist: " + index);
+        }
+        dirty(context);
+        return success(context, "Removed " + (attacker ? "attacker" : "defender") + " spawn target #" + index
+                + " from sector " + sector.id());
+    }
+
+    private static int sectorSpawnTargetClear(CommandContext<CommandSourceStack> context, boolean attacker)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, true);
+        if (sector == null) return 0;
+        int count = sector.spawnTargets(attacker).size();
+        sector.clearSpawns(attacker);
+        dirty(context);
+        return success(context, "Cleared " + count + " " + (attacker ? "attacker" : "defender")
+                + " spawn target(s) from sector " + sector.id());
+    }
+
+    private static CapturePointDefinition pointForRespawnCommand(CommandContext<CommandSourceStack> context,
+                                                                 boolean edit)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        BreakthroughSectorDefinition sector = breakthroughSectorForCommand(context, edit);
+        if (sector == null) return null;
+        String pointId = normalizedPointId(context);
+        CapturePointDefinition point = sector.point(pointId).orElse(null);
+        if (point == null) failure(context, "Unknown point: " + pointId);
+        return point;
+    }
+
+    private static TeamSide pointRespawnTeam(CommandContext<CommandSourceStack> context) {
+        TeamSide team = commandTeam(context);
+        if (team == TeamSide.NONE) failure(context, "Unknown team");
+        return team;
+    }
+
+    private static boolean validatePointRespawnTarget(CommandContext<CommandSourceStack> context,
+                                                      CapturePointDefinition point, SpawnTarget target,
+                                                      boolean nearby) {
+        if (target.isDot()) {
+            if (!point.region().dimension().equals(target.dot().dimension())) {
+                failure(context, "Respawn target must be in " + point.region().dimension());
+                return false;
+            }
+            if (!nearby && !point.region().contains(target.dot())) {
+                failure(context, "Inside respawn target must be inside the point " + point.id() + " region");
+                return false;
+            }
+            return true;
+        }
+        CaptureRegion region = target.region();
+        if (!point.region().dimension().equals(region.dimension())) {
+            failure(context, "Respawn target must be in " + point.region().dimension());
+            return false;
+        }
+        if (!nearby && !point.region().containsRegion(region)) {
+            failure(context, "Inside respawn region must be inside the point " + point.id() + " region");
+            return false;
+        }
+        return true;
+    }
+
+    private static int addPointRespawnTarget(CommandContext<CommandSourceStack> context,
+                                             PointRespawnDefinition current, List<SpawnTarget> updated,
+                                             CapturePointDefinition point, BreakthroughSectorDefinition sector,
+                                             TeamSide team, boolean nearby, SpawnTarget target) {
+        if (!validatePointRespawnTarget(context, point, target, nearby)) return 0;
+        try {
+            PointRespawnDefinition replacement = nearby ? current.withNearby(updated) : current.withInside(updated);
+            sector.replacePoint(point.id(), point.withTeamRespawns(team, replacement));
+            dirty(context);
+            int index = updated.size();
+            return success(context, "Added " + (nearby ? "nearby" : "inside") + " respawn target #" + index
+                    + " for " + team.id() + " point " + point.id() + " in sector " + sector.id()
+                    + " (" + targetText(target) + ")");
+        } catch (IllegalArgumentException exception) {
+            return failure(context, exception.getMessage());
+        }
+    }
+
+    private static int pointRespawnTargetAddDot(CommandContext<CommandSourceStack> context, boolean nearby)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CapturePointDefinition point = pointForRespawnCommand(context, true);
+        if (point == null) return 0;
+        TeamSide team = pointRespawnTeam(context);
+        if (team == TeamSide.NONE) return 0;
+        PointRespawnDefinition current = point.respawnsFor(team);
+        List<SpawnTarget> updated = SpawnTarget.mutableCopy(nearby ? current.nearby() : current.inside());
+        SpawnTarget target = SpawnTarget.dot(requirePlayerPosition(context));
+        if (updated.size() >= SpawnTarget.MAX_TARGETS_PER_POOL) {
+            return failure(context, "Respawn target pool is full");
+        }
+        updated.add(target);
+        return addPointRespawnTarget(context, current, updated, point, sector(context, normalizedSectorId(context)),
+                team, nearby, target);
+    }
+
+    private static int pointRespawnTargetAddBox(CommandContext<CommandSourceStack> context, boolean nearby,
+                                                boolean full)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CapturePointDefinition point = pointForRespawnCommand(context, true);
+        if (point == null) return 0;
+        TeamSide team = pointRespawnTeam(context);
+        if (team == TeamSide.NONE) return 0;
+        CaptureRegion region = selectedBoxForCommand(context, full);
+        if (region == null) return 0;
+        PointRespawnDefinition current = point.respawnsFor(team);
+        List<SpawnTarget> updated = SpawnTarget.mutableCopy(nearby ? current.nearby() : current.inside());
+        if (updated.size() >= SpawnTarget.MAX_TARGETS_PER_POOL) return failure(context, "Respawn target pool is full");
+        SpawnTarget target = SpawnTarget.region(region);
+        updated.add(target);
+        return addPointRespawnTarget(context, current, updated, point, sector(context, normalizedSectorId(context)),
+                team, nearby, target);
+    }
+
+    private static int pointRespawnTargetAddSquare(CommandContext<CommandSourceStack> context, boolean nearby)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CapturePointDefinition point = pointForRespawnCommand(context, true);
+        if (point == null) return 0;
+        TeamSide team = pointRespawnTeam(context);
+        if (team == TeamSide.NONE) return 0;
+        PointRespawnDefinition current = point.respawnsFor(team);
+        List<SpawnTarget> updated = SpawnTarget.mutableCopy(nearby ? current.nearby() : current.inside());
+        if (updated.size() >= SpawnTarget.MAX_TARGETS_PER_POOL) return failure(context, "Respawn target pool is full");
+        ArenaPosition center = requirePlayerPosition(context);
+        int radius = IntegerArgumentType.getInteger(context, "radius");
+        SquareCaptureRegion square = SquareCaptureRegion.centeredAt(center, radius);
+        if (!nearby && point.region().minY() != null) {
+            square = new SquareCaptureRegion(square.dimension(), square.centerX(), square.centerZ(),
+                    square.radius(), point.region().minY(), point.region().maxY());
+        }
+        SpawnTarget target = SpawnTarget.region(square);
+        updated.add(target);
+        return addPointRespawnTarget(context, current, updated, point, sector(context, normalizedSectorId(context)),
+                team, nearby, target);
+    }
+
+    private static int pointRespawnTargetList(CommandContext<CommandSourceStack> context, boolean nearby)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CapturePointDefinition point = pointForRespawnCommand(context, false);
+        if (point == null) return 0;
+        TeamSide team = pointRespawnTeam(context);
+        if (team == TeamSide.NONE) return 0;
+        PointRespawnDefinition current = point.respawnsFor(team);
+        List<SpawnTarget> targets = nearby ? current.nearby() : current.inside();
+        String sectorId = normalizedSectorId(context);
+        send(context, "Sector " + sectorId + " point " + point.id() + " " + team.id() + " "
+                + (nearby ? "nearby" : "inside") + " respawn targets: " + targets.size());
+        for (int i = 0; i < targets.size(); i++) send(context, (i + 1) + ": " + targetText(targets.get(i)));
+        return targets.size();
+    }
+
+    private static int pointRespawnTargetRemove(CommandContext<CommandSourceStack> context, boolean nearby)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CapturePointDefinition point = pointForRespawnCommand(context, true);
+        if (point == null) return 0;
+        TeamSide team = pointRespawnTeam(context);
+        if (team == TeamSide.NONE) return 0;
+        int index = IntegerArgumentType.getInteger(context, "index");
+        PointRespawnDefinition current = point.respawnsFor(team);
+        List<SpawnTarget> updated = SpawnTarget.mutableCopy(nearby ? current.nearby() : current.inside());
+        if (index < 1 || index > updated.size()) return failure(context, "Respawn target index does not exist: " + index);
+        updated.remove(index - 1);
+        BreakthroughSectorDefinition sector = sector(context, normalizedSectorId(context));
+        PointRespawnDefinition replacement = nearby ? current.withNearby(updated) : current.withInside(updated);
+        sector.replacePoint(point.id(), point.withTeamRespawns(team, replacement));
+        dirty(context);
+        return success(context, "Removed " + (nearby ? "nearby" : "inside") + " respawn target #" + index
+                + " for " + team.id() + " point " + point.id() + " in sector " + sector.id());
+    }
+
+    private static int pointRespawnTargetClear(CommandContext<CommandSourceStack> context, boolean nearby)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CapturePointDefinition point = pointForRespawnCommand(context, true);
+        if (point == null) return 0;
+        TeamSide team = pointRespawnTeam(context);
+        if (team == TeamSide.NONE) return 0;
+        PointRespawnDefinition current = point.respawnsFor(team);
+        List<SpawnTarget> existing = nearby ? current.nearby() : current.inside();
+        BreakthroughSectorDefinition sector = sector(context, normalizedSectorId(context));
+        PointRespawnDefinition replacement = nearby
+                ? current.withNearby(List.of()) : current.withInside(List.of());
+        sector.replacePoint(point.id(), point.withTeamRespawns(team, replacement));
+        dirty(context);
+        return success(context, "Cleared " + existing.size() + " " + (nearby ? "nearby" : "inside")
+                + " respawn target(s) for " + team.id() + " point " + point.id() + " in sector " + sector.id());
     }
 
     private static String positionText(ArenaPosition position) {
         return position.dimension() + " " + String.format(java.util.Locale.ROOT, "%.1f %.1f %.1f", position.x(), position.y(), position.z());
-    }
-
-    private static int pointPosition(CommandContext<CommandSourceStack> context, boolean first)
-            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        if (!GameModeRegistry.DOMINATION.equals(data.selectedMode()) && !GameModeRegistry.BREAKTHROUGH.equals(data.selectedMode())) {
-            return failure(context, "Select domination or breakthrough mode before setting capture positions");
-        }
-        if (!MatchManager.get().canChangeArena()) return failure(context, "Cannot edit capture points during a match");
-        ServerPlayer player = context.getSource().getPlayerOrException();
-        ArenaPosition position = ArenaPosition.from(player);
-        (first ? POINT_POS_1 : POINT_POS_2).put(player.getUUID(), position);
-        return success(context, "Set capture point pos" + (first ? "1" : "2") + " to " + positionText(position));
     }
 
     private static int universalPosition(CommandContext<CommandSourceStack> context, boolean first)
@@ -1409,10 +1963,7 @@ public final class SFGameCommands {
         ServerPlayer player = context.getSource().getPlayerOrException();
         ArenaPosition position = targetedBlockPosition(player);
         if (position == null) return failure(context, "No block is targeted within 128 blocks");
-        (first ? CTF_POS_1 : CTF_POS_2).put(player.getUUID(), position);
-        if (GameModeRegistry.DOMINATION.equals(mode) || GameModeRegistry.BREAKTHROUGH.equals(mode)) {
-            (first ? POINT_POS_1 : POINT_POS_2).put(player.getUUID(), position);
-        }
+        updateSelection(player, position, first);
         return success(context, "Set " + mode + " pos" + (first ? "1" : "2") + " to " + positionText(position));
     }
 
@@ -1445,43 +1996,90 @@ public final class SFGameCommands {
                 minBlockZ, Math.nextDown(maxBlockZ + 1.0D), minY, maxY);
     }
 
+    private static int pointAddBoxAuto(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return pointAddBox(context, true, false);
+    }
+
     private static int pointAddBox(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return pointAddBox(context, false, false);
+    }
+
+    private static int pointAddBoxFullAuto(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return pointAddBox(context, true, true);
+    }
+
+    private static int pointAddBoxFull(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return pointAddBox(context, false, true);
+    }
+
+    private static int pointAddBox(CommandContext<CommandSourceStack> context, boolean autoName, boolean full)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkPointEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        ArenaPosition first = POINT_POS_1.get(player.getUUID()), second = POINT_POS_2.get(player.getUUID());
+        ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
         try {
-            addPoint(context, selectedBlockBox(first, second, null, null));
+            addPoint(context, selectedPointBox(first, second, full), autoName);
             return 1;
         } catch (IllegalArgumentException exception) { return failure(context, exception.getMessage()); }
+    }
+
+    /** Box capture points default to the selected corner blocks' Y range; `full` omits height bounds. */
+    static BoxCaptureRegion selectedPointBox(ArenaPosition first, ArenaPosition second, boolean full) {
+        if (full) return selectedBlockBox(first, second, null, null);
+        int firstY = net.minecraft.util.Mth.floor(first.y());
+        int secondY = net.minecraft.util.Mth.floor(second.y());
+        return selectedBlockBox(first, second, Math.min(firstY, secondY), Math.max(firstY, secondY));
+    }
+
+    private static int pointAddSquareAuto(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return pointAddSquare(context, true);
     }
 
     private static int pointAddSquare(CommandContext<CommandSourceStack> context)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return pointAddSquare(context, false);
+    }
+
+    private static int pointAddSquare(CommandContext<CommandSourceStack> context, boolean autoName)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkPointEdit(context)) return 0;
         int radius = IntegerArgumentType.getInteger(context, "radius");
         try {
-            addPoint(context, SquareCaptureRegion.centeredAt(ArenaPosition.from(context.getSource().getPlayerOrException()), radius));
+            addPoint(context, SquareCaptureRegion.centeredAt(ArenaPosition.from(context.getSource().getPlayerOrException()), radius), autoName);
             return 1;
         } catch (IllegalArgumentException exception) { return failure(context, exception.getMessage()); }
     }
 
-    private static void addPoint(CommandContext<CommandSourceStack> context, CaptureRegion region) {
-        String id = StringArgumentType.getString(context, "point");
+    private static void addPoint(CommandContext<CommandSourceStack> context, CaptureRegion region, boolean autoName) {
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
+        String id = autoName ? nextPointId(data)
+                : CapturePointDefinition.normalizeId(StringArgumentType.getString(context, "point"));
         int order = data.activeMap().domination().points().stream().mapToInt(CapturePointDefinition::order).max().orElse(0) + 1;
         data.activeMap().domination().add(new CapturePointDefinition(id, region, order));
         dirty(context); MatchManager.get().arenaSelectionChanged();
         context.getSource().sendSuccess(() -> Component.translatable("sfgame.command.capture_point.added", id), true);
     }
 
+    private static String normalizedPointId(CommandContext<CommandSourceStack> context) {
+        return CapturePointDefinition.normalizeId(StringArgumentType.getString(context, "point"));
+    }
+
+    private static String normalizedSectorId(CommandContext<CommandSourceStack> context) {
+        return BreakthroughSectorDefinition.normalizeId(StringArgumentType.getString(context, "sector"));
+    }
+
     private static int pointSetBox(CommandContext<CommandSourceStack> context)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkPointEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        ArenaPosition first = POINT_POS_1.get(player.getUUID()), second = POINT_POS_2.get(player.getUUID());
+        ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
         return replacePointRegion(context, existing -> selectedBlockBox(
@@ -1517,7 +2115,7 @@ public final class SFGameCommands {
     private static int pointSetOrder(CommandContext<CommandSourceStack> context) {
         if (!checkPointEdit(context)) return 0;
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        String id = StringArgumentType.getString(context, "point");
+        String id = normalizedPointId(context);
         int order = IntegerArgumentType.getInteger(context, "order");
         try {
             CapturePointDefinition point = data.activeMap().domination().point(id)
@@ -1540,7 +2138,7 @@ public final class SFGameCommands {
 
     private static int pointStatus(CommandContext<CommandSourceStack> context) {
         if (!checkDomination(context)) return 0;
-        String id = StringArgumentType.getString(context, "point");
+        String id = normalizedPointId(context);
         CapturePointDefinition point = SFGameSavedData.get(context.getSource().getServer()).activeMap().domination().point(id).orElse(null);
         if (point == null) return failure(context, "Unknown capture point: " + id);
         send(context, point.id() + " order=" + point.order() + " " + regionText(point.region()));
@@ -1549,7 +2147,7 @@ public final class SFGameCommands {
 
     private static int pointRemove(CommandContext<CommandSourceStack> context) {
         if (!checkPointEdit(context)) return 0;
-        String id = StringArgumentType.getString(context, "point");
+        String id = normalizedPointId(context);
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
         if (!data.activeMap().domination().remove(id)) return failure(context, "Unknown capture point: " + id);
         dirty(context); MatchManager.get().arenaSelectionChanged();
@@ -1567,7 +2165,7 @@ public final class SFGameCommands {
     private static int replacePointRegion(CommandContext<CommandSourceStack> context,
                                           java.util.function.Function<CapturePointDefinition, CaptureRegion> replacement) {
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        String id = StringArgumentType.getString(context, "point");
+        String id = normalizedPointId(context);
         try {
             CapturePointDefinition point = data.activeMap().domination().point(id)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown capture point: " + id));
@@ -1615,16 +2213,25 @@ public final class SFGameCommands {
         return 1;
     }
 
+    private static int breakthroughVehicleAddDefault(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return breakthroughVehicleAdd(context, BreakthroughVehicleDefinition.DEFAULT_RESPAWN_SECONDS);
+    }
+
     private static int breakthroughVehicleAdd(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return breakthroughVehicleAdd(context, IntegerArgumentType.getInteger(context, "respawnSeconds"));
+    }
+
+    private static int breakthroughVehicleAdd(CommandContext<CommandSourceStack> context, int respawnSeconds)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkBreakthroughEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        String id = StringArgumentType.getString(context, "id");
+        String id = com.sfgame.data.SFGameId.newUuid();
         String entity = ResourceLocationArgument.getId(context, "entity").toString();
         BreakthroughVehicleDefinition.Role role = BreakthroughVehicleDefinition.Role.fromId(
                 StringArgumentType.getString(context, "role"));
         if (role == null) return failure(context, "Vehicle role must be attacker or defender");
-        int respawnSeconds = IntegerArgumentType.getInteger(context, "respawnSeconds");
         try {
             SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
             data.activeMap().breakthrough().addVehicle(new BreakthroughVehicleDefinition(id, entity, role,
@@ -1695,6 +2302,29 @@ public final class SFGameCommands {
         dirty(context);
         return success(context, "Updated vehicle spawn energy for " + vehicle.id() + " to "
                 + vehicle.energyPercent() + "%");
+    }
+
+    private static int breakthroughVehicleSetHealth(CommandContext<CommandSourceStack> context) {
+        if (!checkBreakthroughEdit(context)) return 0;
+        BreakthroughVehicleDefinition vehicle = breakthroughVehicle(context);
+        if (vehicle == null) return failure(context, "Unknown vehicle: " + StringArgumentType.getString(context, "id"));
+        double health = DoubleArgumentType.getDouble(context, "health");
+        try {
+            vehicle.health(health);
+        } catch (IllegalArgumentException exception) {
+            return failure(context, exception.getMessage());
+        }
+        dirty(context);
+        return success(context, "Updated vehicle health for " + vehicle.id() + " to " + health);
+    }
+
+    private static int breakthroughVehicleClearHealth(CommandContext<CommandSourceStack> context) {
+        if (!checkBreakthroughEdit(context)) return 0;
+        BreakthroughVehicleDefinition vehicle = breakthroughVehicle(context);
+        if (vehicle == null) return failure(context, "Unknown vehicle: " + StringArgumentType.getString(context, "id"));
+        vehicle.clearHealth();
+        dirty(context);
+        return success(context, "Vehicle " + vehicle.id() + " now uses its entity default health");
     }
 
     private static int breakthroughVehicleReplaceAmmo(CommandContext<CommandSourceStack> context) {
@@ -1794,10 +2424,21 @@ public final class SFGameCommands {
                 .vehicle(StringArgumentType.getString(context, "id")).orElse(null);
     }
 
-    private static int sectorAdd(CommandContext<CommandSourceStack> context) {
+    private static int sectorAddAuto(CommandContext<CommandSourceStack> context) {
         if (!checkBreakthroughEdit(context)) return 0;
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
-        String id = StringArgumentType.getString(context, "sector");
+        return sectorAdd(context, nextSectorId(data));
+    }
+
+    private static int sectorAdd(CommandContext<CommandSourceStack> context) {
+        if (!checkBreakthroughEdit(context)) return 0;
+        try {
+            return sectorAdd(context, BreakthroughSectorDefinition.normalizeId(StringArgumentType.getString(context, "sector")));
+        } catch (IllegalArgumentException exception) { return failure(context, exception.getMessage()); }
+    }
+
+    private static int sectorAdd(CommandContext<CommandSourceStack> context, String id) {
+        SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
         int order = data.activeMap().breakthrough().sectors().stream().mapToInt(BreakthroughSectorDefinition::order).max().orElse(0) + 1;
         try {
             data.activeMap().breakthrough().addSector(new BreakthroughSectorDefinition(id, order)); dirty(context);
@@ -1807,7 +2448,7 @@ public final class SFGameCommands {
 
     private static int sectorSetOrder(CommandContext<CommandSourceStack> context) {
         if (!checkBreakthroughEdit(context)) return 0;
-        String id = StringArgumentType.getString(context, "sector");
+        String id = normalizedSectorId(context);
         int order = IntegerArgumentType.getInteger(context, "order");
         BreakthroughSectorDefinition sector = sector(context, id);
         if (sector == null) return failure(context, "Unknown sector: " + id);
@@ -1818,24 +2459,25 @@ public final class SFGameCommands {
         if (!checkBreakthrough(context)) return 0;
         var sectors = SFGameSavedData.get(context.getSource().getServer()).activeMap().breakthrough().sectors();
         sectors.forEach(sector -> send(context, sector.order() + ": " + sector.id() + " points=" + sector.points().size()
-                + " attackerSpawns=" + sector.spawns(true).size() + " defenderSpawns=" + sector.spawns(false).size()));
+                + " attackerTargets=" + sector.spawnTargets(true).size()
+                + " defenderTargets=" + sector.spawnTargets(false).size()));
         return sectors.size();
     }
 
     private static int sectorStatus(CommandContext<CommandSourceStack> context) {
         if (!checkBreakthrough(context)) return 0;
-        String id = StringArgumentType.getString(context, "sector");
+        String id = normalizedSectorId(context);
         BreakthroughSectorDefinition sector = sector(context, id);
         if (sector == null) return failure(context, "Unknown sector: " + id);
-        send(context, sector.id() + " order=" + sector.order() + " attackerSpawns=" + sector.spawns(true).size()
-                + " defenderSpawns=" + sector.spawns(false).size());
+        send(context, sector.id() + " order=" + sector.order() + " attackerTargets=" + sector.spawnTargets(true).size()
+                + " defenderTargets=" + sector.spawnTargets(false).size());
         sector.points().forEach(point -> send(context, "  " + displayPoint(point)));
         return 1;
     }
 
     private static int sectorRemove(CommandContext<CommandSourceStack> context) {
         if (!checkBreakthroughEdit(context)) return 0;
-        String id = StringArgumentType.getString(context, "sector");
+        String id = normalizedSectorId(context);
         SFGameSavedData data = SFGameSavedData.get(context.getSource().getServer());
         if (!data.activeMap().breakthrough().removeSector(id)) return failure(context, "Unknown sector: " + id);
         dirty(context); return success(context, "Removed sector " + id);
@@ -1848,39 +2490,71 @@ public final class SFGameCommands {
         dirty(context); return success(context, "Cleared " + count + " sector(s)");
     }
 
+    private static int sectorPointAddBoxAuto(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return sectorPointAddBox(context, true, false);
+    }
+
     private static int sectorPointAddBox(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return sectorPointAddBox(context, false, false);
+    }
+
+    private static int sectorPointAddBoxFullAuto(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return sectorPointAddBox(context, true, true);
+    }
+
+    private static int sectorPointAddBoxFull(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return sectorPointAddBox(context, false, true);
+    }
+
+    private static int sectorPointAddBox(CommandContext<CommandSourceStack> context, boolean autoName, boolean full)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkBreakthroughEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        ArenaPosition first = POINT_POS_1.get(player.getUUID()), second = POINT_POS_2.get(player.getUUID());
+        ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
-        CaptureRegion region = selectedBlockBox(first, second, null, null);
-        return sectorPointAdd(context, region);
+        CaptureRegion region = selectedPointBox(first, second, full);
+        return sectorPointAdd(context, region, autoName);
+    }
+
+    private static int sectorPointAddSquareAuto(CommandContext<CommandSourceStack> context)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return sectorPointAddSquare(context, true);
     }
 
     private static int sectorPointAddSquare(CommandContext<CommandSourceStack> context)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        if (!checkBreakthroughEdit(context)) return 0;
-        return sectorPointAdd(context, SquareCaptureRegion.centeredAt(ArenaPosition.from(context.getSource().getPlayerOrException()),
-                IntegerArgumentType.getInteger(context, "radius")));
+        return sectorPointAddSquare(context, false);
     }
 
-    private static int sectorPointAdd(CommandContext<CommandSourceStack> context, CaptureRegion region) {
-        String sectorId = StringArgumentType.getString(context, "sector");
-        String pointId = StringArgumentType.getString(context, "point");
+    private static int sectorPointAddSquare(CommandContext<CommandSourceStack> context, boolean autoName)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (!checkBreakthroughEdit(context)) return 0;
+        return sectorPointAdd(context, SquareCaptureRegion.centeredAt(ArenaPosition.from(context.getSource().getPlayerOrException()),
+                IntegerArgumentType.getInteger(context, "radius")), autoName);
+    }
+
+    private static int sectorPointAdd(CommandContext<CommandSourceStack> context, CaptureRegion region, boolean autoName) {
+        String sectorId = normalizedSectorId(context);
         BreakthroughSectorDefinition sector = sector(context, sectorId);
         if (sector == null) return failure(context, "Unknown sector: " + sectorId);
-        int order = sector.points().stream().mapToInt(CapturePointDefinition::order).max().orElse(0) + 1;
-        try { sector.addPoint(new CapturePointDefinition(pointId, region, order)); dirty(context); return success(context, "Added point " + pointId + " to sector " + sectorId); }
-        catch (IllegalArgumentException exception) { return failure(context, exception.getMessage()); }
+        try {
+            String pointId = autoName ? nextSectorPointId(sector) : normalizedPointId(context);
+            int order = sector.points().stream().mapToInt(CapturePointDefinition::order).max().orElse(0) + 1;
+            sector.addPoint(new CapturePointDefinition(pointId, region, order)); dirty(context);
+            return success(context, "Added point " + pointId + " to sector " + sectorId);
+        } catch (IllegalArgumentException exception) { return failure(context, exception.getMessage()); }
     }
 
     private static int sectorPointSetBox(CommandContext<CommandSourceStack> context)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!checkBreakthroughEdit(context)) return 0;
         ServerPlayer player = context.getSource().getPlayerOrException();
-        ArenaPosition first = POINT_POS_1.get(player.getUUID()), second = POINT_POS_2.get(player.getUUID());
+        ArenaPosition first = selectedRegionPosition(player, true), second = selectedRegionPosition(player, false);
         if (first == null || second == null) return failure(context, "Set /sfgame pos1 and /sfgame pos2 first");
         if (!first.dimension().equals(second.dimension())) return failure(context, "Corners must be in the same dimension");
         return replaceSectorPoint(context, existing -> selectedBlockBox(
@@ -1903,35 +2577,9 @@ public final class SFGameCommands {
         return replaceSectorPoint(context, existing -> existing.region().withHeight(minY, maxY));
     }
 
-    private static int sectorPointSetRespawn(CommandContext<CommandSourceStack> context, boolean nearby)
-            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        if (!checkBreakthroughEdit(context)) return 0;
-        String sectorId = StringArgumentType.getString(context, "sector");
-        String pointId = StringArgumentType.getString(context, "point");
-        BreakthroughSectorDefinition sector = sector(context, sectorId);
-        if (sector == null) return failure(context, "Unknown sector: " + sectorId);
-        try {
-            CapturePointDefinition point = sector.point(pointId)
-                    .orElseThrow(() -> new IllegalArgumentException("Unknown point: " + pointId));
-            ArenaPosition position = ArenaPosition.from(context.getSource().getPlayerOrException());
-            if (!point.region().dimension().equals(position.dimension())) {
-                return failure(context, "Point respawn position must be in " + point.region().dimension());
-            }
-            if (!nearby && !point.region().contains(position)) {
-                return failure(context, "Inside respawn position must be inside point " + pointId);
-            }
-            sector.replacePoint(pointId, nearby ? point.withNearbyRespawnPosition(position) : point.withRespawnPosition(position));
-            dirty(context);
-            return success(context, "Set " + (nearby ? "nearby contested" : "inside")
-                    + " respawn position for point " + pointId + " in sector " + sectorId);
-        } catch (IllegalArgumentException exception) {
-            return failure(context, exception.getMessage());
-        }
-    }
-
     private static int replaceSectorPoint(CommandContext<CommandSourceStack> context,
                                           java.util.function.Function<CapturePointDefinition, CaptureRegion> replacement) {
-        String sectorId = StringArgumentType.getString(context, "sector"), pointId = StringArgumentType.getString(context, "point");
+        String sectorId = normalizedSectorId(context), pointId = normalizedPointId(context);
         BreakthroughSectorDefinition sector = sector(context, sectorId);
         if (sector == null) return failure(context, "Unknown sector: " + sectorId);
         try {
@@ -1943,44 +2591,11 @@ public final class SFGameCommands {
 
     private static int sectorPointRemove(CommandContext<CommandSourceStack> context) {
         if (!checkBreakthroughEdit(context)) return 0;
-        String sectorId = StringArgumentType.getString(context, "sector"), pointId = StringArgumentType.getString(context, "point");
+        String sectorId = normalizedSectorId(context);
+        String pointId = normalizedPointId(context);
         BreakthroughSectorDefinition sector = sector(context, sectorId);
         if (sector == null || !sector.removePoint(pointId)) return failure(context, "Unknown sector or point");
         dirty(context); return success(context, "Removed point " + pointId + " from sector " + sectorId);
-    }
-
-    private static int sectorSpawnAdd(CommandContext<CommandSourceStack> context, boolean attacker)
-            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        if (!checkBreakthroughEdit(context)) return 0;
-        String sectorId = StringArgumentType.getString(context, "sector");
-        BreakthroughSectorDefinition sector = sector(context, sectorId);
-        if (sector == null) return failure(context, "Unknown sector: " + sectorId);
-        sector.addSpawn(attacker, ArenaPosition.from(context.getSource().getPlayerOrException())); dirty(context);
-        return success(context, "Added " + (attacker ? "attacker" : "defender") + " spawn to " + sectorId);
-    }
-
-    private static int sectorSpawnList(CommandContext<CommandSourceStack> context, boolean attacker) {
-        if (!checkBreakthrough(context)) return 0;
-        BreakthroughSectorDefinition sector = sector(context, StringArgumentType.getString(context, "sector"));
-        if (sector == null) return failure(context, "Unknown sector");
-        List<ArenaPosition> spawns = sector.spawns(attacker);
-        for (int i = 0; i < spawns.size(); i++) send(context, (i + 1) + ": " + positionText(spawns.get(i)));
-        return spawns.size();
-    }
-
-    private static int sectorSpawnRemove(CommandContext<CommandSourceStack> context, boolean attacker) {
-        if (!checkBreakthroughEdit(context)) return 0;
-        BreakthroughSectorDefinition sector = sector(context, StringArgumentType.getString(context, "sector"));
-        if (sector == null || !sector.removeSpawn(attacker, IntegerArgumentType.getInteger(context, "index") - 1)) return failure(context, "Unknown sector or spawn index");
-        dirty(context); return success(context, "Removed sector spawn");
-    }
-
-    private static int sectorSpawnClear(CommandContext<CommandSourceStack> context, boolean attacker) {
-        if (!checkBreakthroughEdit(context)) return 0;
-        BreakthroughSectorDefinition sector = sector(context, StringArgumentType.getString(context, "sector"));
-        if (sector == null) return failure(context, "Unknown sector");
-        int count = sector.spawns(attacker).size(); sector.clearSpawns(attacker); dirty(context);
-        return success(context, "Cleared " + count + " sector spawn(s)");
     }
 
     private static boolean checkBreakthrough(CommandContext<CommandSourceStack> context) {
@@ -2004,9 +2619,14 @@ public final class SFGameCommands {
         MatchManager.get().arenaSelectionChanged();
     }
     private static String displayPoint(CapturePointDefinition point) {
-        return point.id() + " " + regionText(point.region()) + " respawn="
-                + (point.respawnPosition() == null ? "unset" : positionText(point.respawnPosition()))
-                + " nearby=" + (point.nearbyRespawnPosition() == null ? "unset" : positionText(point.nearbyRespawnPosition()));
+        StringBuilder text = new StringBuilder(point.id()).append(' ').append(regionText(point.region()));
+        for (TeamSide side : TeamSide.PLAYABLE) {
+            PointRespawnDefinition respawns = point.respawnsFor(side);
+            if (!respawns.hasInside() && !respawns.hasNearby()) continue;
+            text.append(" ").append(side.id()).append("[inside=").append(respawns.inside().size())
+                    .append(",nearby=").append(respawns.nearby().size()).append(']');
+        }
+        return text.toString();
     }
 
     private static int modeList(CommandContext<CommandSourceStack> context) {
@@ -2048,7 +2668,7 @@ public final class SFGameCommands {
                 + ", configured=" + data.mapConfigured(map)
                 + ", mapLobby=" + (map.lobby() != null) + ", defaultLobby=" + (data.defaultLobby() != null)
                 + ", enabledTeams=" + map.enabledTeams()
-                + ", spawns=" + TeamSide.PLAYABLE.stream().map(side -> side.id() + ":" + map.spawns(side).size()).toList());
+                + ", spawnTargets=" + TeamSide.PLAYABLE.stream().map(side -> side.id() + ":" + map.spawnTargets(side).size()).toList());
         if (GameModeRegistry.DOMINATION.equals(data.selectedMode())) {
             send(context, "pointStrategy=" + MatchManager.get().rules().dominationStrategy().name().toLowerCase()
                     + ", capturePoints=" + map.domination().points().size());
@@ -2205,10 +2825,14 @@ public final class SFGameCommands {
     }
 
     private static int rulesInherit(CommandContext<CommandSourceStack> context) {
-        String parent = StringArgumentType.getString(context, "parent");
-        try { MatchManager.get().setRuleParent(parent); }
+        String raw = StringArgumentType.getString(context, "parents").trim();
+        List<String> parents = java.util.Arrays.stream(raw.split("[\\s,]+"))
+                .filter(part -> !part.isBlank()).toList();
+        if (parents.isEmpty()) return failure(context, "Specify at least one parent");
+        try { MatchManager.get().setRuleParents(parents); }
         catch (IllegalArgumentException | IllegalStateException exception) { return failure(context, exception.getMessage()); }
-        return success(context, "Current map rules now inherit " + parent);
+        return success(context, "Current map rules now inherit " + String.join(", ", parents)
+                + " (first parent has highest priority)");
     }
 
     private static int classReload(CommandContext<CommandSourceStack> context) {

@@ -3,11 +3,14 @@ package com.sfgame.game;
 import com.sfgame.SFGame;
 import com.sfgame.data.ArenaMap;
 import com.sfgame.data.ArenaPosition;
+import com.sfgame.data.BoxCaptureRegion;
 import com.sfgame.data.BreakthroughSectorDefinition;
 import com.sfgame.data.BreakthroughVehicleDefinition;
 import com.sfgame.data.BreakthroughVariant;
 import com.sfgame.data.CapturePointDefinition;
 import com.sfgame.data.MatchRules;
+import com.sfgame.data.PointRespawnDefinition;
+import com.sfgame.data.SpawnTarget;
 import com.sfgame.network.SFGameNetwork;
 import com.sfgame.network.MatchSnapshot;
 import net.minecraft.core.registries.Registries;
@@ -20,10 +23,13 @@ import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.energy.IEnergyStorage;
@@ -51,12 +57,15 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
     static final int ATTACK_ROUND_REST_SECONDS = 15;
     static final int LEG_ROTATION_NOTICE_SECONDS = 5;
     static final int LEG_PREPARATION_SECONDS = 30;
+    static final double VEHICLE_SPAWN_POSITION_TOLERANCE = 2.0D;
+    static final int VEHICLE_HEIGHT_LIMIT_MARGIN = 16;
     private enum RuntimeState { ACTIVE, SECTOR_TRANSITION, ATTACK_ROUND_TRANSITION, LEG_ROTATION_NOTICE, LEG_PREPARATION }
 
     private final Map<String, CapturePointState> pointStates = new HashMap<>();
     private final Map<String, ServerBossEvent> bossBars = new HashMap<>();
     private final Map<String, Entity> spawnedVehicles = new HashMap<>();
     private final Map<String, Integer> vehicleCooldowns = new HashMap<>();
+    private final Map<String, Integer> vehicleResetTicks = new HashMap<>();
     private final CapturePointMarkerService pointMarkers = new CapturePointMarkerService();
     private final Map<UUID, UUID> votes = new HashMap<>();
     private final Set<UUID> abstentions = new HashSet<>();
@@ -82,38 +91,88 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
 
     @Override
     public List<String> validate(MinecraftServer server, ArenaMap map, MatchRules rules) {
-        List<String> errors = new ArrayList<>(validateConfiguration(map, rules));
+        return validateStartIssues(server, map, rules).stream().map(StartIssue::message).toList();
+    }
+
+    @Override
+    public List<StartIssue> validateStartIssues(MinecraftServer server, ArenaMap map, MatchRules rules) {
+        List<StartIssue> errors = new ArrayList<>(map.breakthrough().validateIssues(
+                List.of(rules.breakthroughAttacker(), rules.breakthroughDefender())));
+        if (rules.breakthroughAttacker() == rules.breakthroughDefender()) {
+            errors.add(StartIssue.of("Breakthrough attacker and defender must be different teams"));
+        }
         for (BreakthroughSectorDefinition sector : map.breakthrough().sectors()) {
             for (CapturePointDefinition point : sector.points()) {
                 ResourceLocation id = ResourceLocation.tryParse(point.region().dimension());
                 ServerLevel level = id == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
                 if (level == null) {
-                    errors.add("Sector " + sector.id() + " point " + point.id() + " uses unavailable dimension " + point.region().dimension());
+                    errors.add(StartIssue.of("Sector " + sector.id() + " point " + point.id()
+                            + " uses unavailable dimension " + point.region().dimension()));
                 } else if (point.region().minY() != null && (point.region().minY() < level.getMinBuildHeight()
                         || point.region().maxY() >= level.getMaxBuildHeight())) {
-                    errors.add("Sector " + sector.id() + " point " + point.id() + " height is outside dimension build limits");
+                    errors.add(StartIssue.of("Sector " + sector.id() + " point " + point.id()
+                            + " height is outside dimension build limits"));
+                }
+            }
+        }
+        for (BreakthroughSectorDefinition sector : map.breakthrough().sectors()) {
+            for (CapturePointDefinition point : sector.points()) {
+                for (TeamSide team : List.of(rules.breakthroughAttacker(), rules.breakthroughDefender())) {
+                    PointRespawnDefinition respawns = point.respawnsFor(team);
+                    validateRespawnTargets(server, sector, point, team, "inside", respawns.inside(), errors);
+                    validateRespawnTargets(server, sector, point, team, "nearby", respawns.nearby(), errors);
                 }
             }
         }
         for (BreakthroughVehicleDefinition vehicle : map.breakthrough().vehicles()) {
             ResourceLocation entityId = ResourceLocation.tryParse(vehicle.entityId());
             if (entityId == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(entityId)) {
-                errors.add("Vehicle " + vehicle.id() + " uses unavailable entity type " + vehicle.entityId());
+                errors.add(StartIssue.of("Vehicle " + vehicle.id()
+                        + " uses unavailable entity type " + vehicle.entityId()));
             }
             for (BreakthroughVehicleDefinition.AmmoEntry ammo : vehicle.ammo()) {
                 ResourceLocation ammoId = ResourceLocation.tryParse(ammo.itemId());
                 if (ammoId == null || !BuiltInRegistries.ITEM.containsKey(ammoId)) {
-                    errors.add("Vehicle " + vehicle.id() + " uses unavailable ammo item " + ammo.itemId());
+                    errors.add(StartIssue.of("Vehicle " + vehicle.id()
+                            + " uses unavailable ammo item " + ammo.itemId()));
                 }
             }
             ResourceLocation dimensionId = ResourceLocation.tryParse(vehicle.spawn().dimension());
             ServerLevel level = dimensionId == null ? null
                     : server.getLevel(ResourceKey.create(Registries.DIMENSION, dimensionId));
             if (level == null) {
-                errors.add("Vehicle " + vehicle.id() + " uses unavailable dimension " + vehicle.spawn().dimension());
+                errors.add(StartIssue.of("Vehicle " + vehicle.id()
+                        + " uses unavailable dimension " + vehicle.spawn().dimension()));
             }
         }
         return errors;
+    }
+
+    private static void validateRespawnTargets(MinecraftServer server, BreakthroughSectorDefinition sector,
+                                               CapturePointDefinition point, TeamSide team, String slot,
+                                               List<SpawnTarget> targets, List<StartIssue> errors) {
+        for (SpawnTarget target : targets) {
+            String dimension = target.isDot() ? target.dot().dimension() : target.region().dimension();
+            ResourceLocation id = ResourceLocation.tryParse(dimension);
+            ServerLevel level = id == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
+            if (level == null) {
+                errors.add(StartIssue.of("Sector " + sector.id() + " point " + point.id() + " " + team.id()
+                        + " " + slot + " respawn target uses unavailable dimension " + dimension));
+                continue;
+            }
+            if (target.isDot()) {
+                double y = target.dot().y();
+                if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()) {
+                    errors.add(StartIssue.of("Sector " + sector.id() + " point " + point.id() + " " + team.id()
+                            + " " + slot + " respawn dot is outside dimension build limits"));
+                }
+            } else if (target.region().minY() != null
+                    && (target.region().minY() < level.getMinBuildHeight()
+                    || target.region().maxY() >= level.getMaxBuildHeight())) {
+                errors.add(StartIssue.of("Sector " + sector.id() + " point " + point.id() + " " + team.id()
+                        + " " + slot + " respawn region is outside dimension build limits"));
+            }
+        }
     }
 
     static List<String> validateConfiguration(ArenaMap map, MatchRules rules) {
@@ -177,7 +236,7 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         sectorElapsedTicks++;
         totalAttackTicks++;
         for (CapturePointDefinition point : currentSector(map).points()) tickPoint(server, manager, map, point, rules);
-        tickVehicles(server, manager, map);
+        tickVehicles(server, manager, map, rules);
         refreshDisplays(server, manager, map);
 
         if (allPointsCaptured(map)) return completeSector(server, manager, map, rules);
@@ -209,8 +268,10 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
     public ArenaPosition spawnFor(TeamSide side, ArenaMap map) {
         if (side == TeamSide.NONE || map.breakthrough().sectors().isEmpty()) return null;
         BreakthroughSectorDefinition sector = currentSector(map);
-        ArenaPosition spawn = sector.randomSpawn(side == attacker);
-        return spawn != null ? spawn : SpawnRegionResolver.random(runtimeServer, map.randomSpawnRegion(side));
+        ArenaPosition spawn = SpawnRegionResolver.resolve(runtimeServer,
+                sector.spawnTargets(side == attacker));
+        if (spawn != null) return spawn;
+        return SpawnRegionResolver.resolve(runtimeServer, map.spawnTargets(side));
     }
 
     @Override
@@ -334,14 +395,35 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         List<MatchSnapshot.RespawnOption> options = new ArrayList<>();
         options.add(new MatchSnapshot.RespawnOption("base", "base", ""));
         TeamSide side = manager.teams().sideOf(player, manager.savedData());
-        for (CapturePointDefinition point : currentSector(map).points()) {
+        BreakthroughSectorDefinition sector = currentSector(map);
+        for (CapturePointDefinition point : sector.points()) {
             CapturePointState state = pointStates.get(point.id());
-            if (point.respawnPosition() != null && point.nearbyRespawnPosition() != null
-                    && state != null && state.owner() == side) {
-                options.add(new MatchSnapshot.RespawnOption("point:" + point.id(), "point", point.id()));
+            if (point.respawnsFor(side).configured() && state != null && state.owner() == side) {
+                options.add(new MatchSnapshot.RespawnOption("point:" + point.id(), "point", point.id(),
+                        "", pointPreviewTexture(map, sector, point.id())));
             }
         }
         return List.copyOf(options);
+    }
+
+    static String pointPreviewTexture(ArenaMap map, BreakthroughSectorDefinition sector, String pointId) {
+        return "sfgame:textures/gui/respawn/points/breakthrough/"
+                + previewPathSegment(map.id()) + "/" + previewPathSegment(sector.id())
+                + "/" + previewPathSegment(pointId) + ".png";
+    }
+
+    /** Encodes uppercase ID letters as `-x` so case-sensitive IDs cannot share a resource path. */
+    private static String previewPathSegment(String id) {
+        StringBuilder encoded = new StringBuilder(id.length());
+        for (int i = 0; i < id.length(); i++) {
+            char character = id.charAt(i);
+            if (character >= 'A' && character <= 'Z') {
+                encoded.append('-').append(Character.toLowerCase(character));
+            } else {
+                encoded.append(character);
+            }
+        }
+        return encoded.toString();
     }
 
     @Nullable
@@ -353,14 +435,29 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         String pointId = optionId.substring("point:".length());
         CapturePointDefinition point = currentSector(map).point(pointId).orElse(null);
         CapturePointState state = pointStates.get(pointId);
-        if (point == null || point.respawnPosition() == null || point.nearbyRespawnPosition() == null
-                || state == null || state.owner() != side) return null;
-        return pointRespawnPosition(point, state);
+        if (point == null || state == null || state.owner() != side) return null;
+        PointRespawnDefinition respawns = point.respawnsFor(side);
+        if (!respawns.configured()) return null;
+        boolean underAttack = state.contested() || state.contender() != TeamSide.NONE && state.progress() < 1.0;
+        return SpawnRegionResolver.resolve(runtimeServer,
+                underAttack ? respawns.nearby() : respawns.inside());
     }
 
+    static List<SpawnTarget> pointRespawnTargets(CapturePointDefinition point, CapturePointState state,
+                                                 TeamSide team) {
+        if (point == null || state == null || team == TeamSide.NONE) return List.of();
+        PointRespawnDefinition respawns = point.respawnsFor(team);
+        boolean underAttack = state.contested() || state.contender() != TeamSide.NONE && state.progress() < 1.0;
+        return underAttack ? respawns.nearby() : respawns.inside();
+    }
+
+    /** Legacy helper retained for old single-dot tests and callers. */
     static ArenaPosition pointRespawnPosition(CapturePointDefinition point, CapturePointState state) {
         boolean underAttack = state.contested() || state.contender() != TeamSide.NONE && state.progress() < 1.0;
-        return underAttack ? point.nearbyRespawnPosition() : point.respawnPosition();
+        if (underAttack && point.nearbyRespawnPosition() != null) return point.nearbyRespawnPosition();
+        if (!underAttack && point.respawnPosition() != null) return point.respawnPosition();
+        List<SpawnTarget> targets = pointRespawnTargets(point, state, state.owner());
+        return targets.stream().filter(SpawnTarget::isDot).map(SpawnTarget::dot).findFirst().orElse(null);
     }
 
     public boolean vote(ServerPlayer voter, @Nullable ServerPlayer candidate, boolean abstain, MatchManager manager) {
@@ -678,17 +775,23 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
      * after that entity has been removed or killed, so repeated ticks never
      * create duplicate vehicles.
      */
-    private void tickVehicles(MinecraftServer server, MatchManager manager, ArenaMap map) {
+    private void tickVehicles(MinecraftServer server, MatchManager manager, ArenaMap map, MatchRules rules) {
+        int unmannedClearTicks = vehicleUnmannedResetTicks(rules);
         for (BreakthroughVehicleDefinition definition : map.breakthrough().vehicles()) {
             Entity existing = spawnedVehicles.get(definition.id());
             if (existing != null) {
-                if (!isDestroyedVehicle(existing)) continue;
-                if (!existing.isRemoved()) {
-                    existing.ejectPassengers();
-                    existing.discard();
+                if (!isDestroyedVehicle(existing)) {
+                    if (shouldResetVehicle(existing, definition, map)) {
+                        int ticks = vehicleResetTicks.merge(definition.id(), 1, Integer::sum);
+                        if (ticks >= unmannedClearTicks) {
+                            discardVehicleSlot(definition, existing);
+                        }
+                    } else {
+                        vehicleResetTicks.remove(definition.id());
+                    }
+                    continue;
                 }
-                spawnedVehicles.remove(definition.id());
-                vehicleCooldowns.put(definition.id(), definition.respawnSeconds() * 20);
+                discardVehicleSlot(definition, existing);
             }
             int cooldown = vehicleCooldowns.getOrDefault(definition.id(), 0);
             if (cooldown > 0) {
@@ -696,8 +799,75 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
                 continue;
             }
             Entity spawned = spawnVehicle(server, definition);
-            if (spawned != null) spawnedVehicles.put(definition.id(), spawned);
+            if (spawned != null) {
+                spawnedVehicles.put(definition.id(), spawned);
+                vehicleResetTicks.remove(definition.id());
+            }
         }
+    }
+
+    /** Moves a slot into its normal respawn cooldown after removing the entity. */
+    private void discardVehicleSlot(BreakthroughVehicleDefinition definition, Entity existing) {
+        if (!existing.isRemoved()) {
+            existing.ejectPassengers();
+            existing.discard();
+        }
+        spawnedVehicles.remove(definition.id());
+        vehicleResetTicks.remove(definition.id());
+        vehicleCooldowns.put(definition.id(), definition.respawnSeconds() * 20);
+    }
+
+    private boolean shouldResetVehicle(Entity vehicle, BreakthroughVehicleDefinition definition, ArenaMap map) {
+        boolean atSpawn = isAtVehicleSpawn(vehicle, definition);
+        // Unmanned and no longer at its initial spawn: refresh the slot.
+        if (!atSpawn && vehicle.getPassengers().isEmpty()) return true;
+        // Driverless and out of the allowed area / at the height ceiling:
+        // clear it after the grace period so it respawns at the slot spawn.
+        return !atSpawn && vehicle.getFirstPassenger() == null && isVehicleOutOfBounds(vehicle, map);
+    }
+
+    private static boolean isAtVehicleSpawn(Entity vehicle, BreakthroughVehicleDefinition definition) {
+        ArenaPosition spawn = definition.spawn();
+        return withinVehicleSpawnTolerance(spawn, definition.spawnYOffset(),
+                vehicle.level().dimension().location().toString(),
+                vehicle.getX(), vehicle.getY(), vehicle.getZ());
+    }
+
+    static boolean withinVehicleSpawnTolerance(ArenaPosition spawn, double yOffset, String dimension,
+                                               double x, double y, double z) {
+        if (!spawn.dimension().equals(dimension)) return false;
+        double dx = x - spawn.x();
+        double dy = y - (spawn.y() + yOffset);
+        double dz = z - spawn.z();
+        return dx * dx + dy * dy + dz * dz
+                <= VEHICLE_SPAWN_POSITION_TOLERANCE * VEHICLE_SPAWN_POSITION_TOLERANCE;
+    }
+
+    private boolean isVehicleOutOfBounds(Entity vehicle, ArenaMap map) {
+        ServerLevel level = (ServerLevel) vehicle.level();
+        if (exceedsVehicleHeightLimit(level.getMaxBuildHeight(), vehicle.getY())) return true;
+        if (vehicle.getY() < level.getMinBuildHeight()) return true;
+        BoxCaptureRegion region = map.build().region();
+        return region != null && !isWithinVehicleArea(region, level.dimension().location().toString(),
+                vehicle.getX(), vehicle.getY(), vehicle.getZ());
+    }
+
+    static int vehicleUnmannedResetTicks(MatchRules rules) {
+        return rules.breakthroughVehicleUnmannedClearSeconds() * 20;
+    }
+
+    static boolean exceedsVehicleHeightLimit(int maxBuildHeight, double y) {
+        return y >= maxBuildHeight - VEHICLE_HEIGHT_LIMIT_MARGIN;
+    }
+
+    static boolean isWithinVehicleArea(BoxCaptureRegion region, String dimension, double x, double y, double z) {
+        if (!region.dimension().equals(dimension)) return false;
+        int blockX = Mth.floor(x);
+        int blockY = Mth.floor(y);
+        int blockZ = Mth.floor(z);
+        if (blockX < Mth.floor(region.minX()) || blockX > Mth.floor(region.maxX())
+                || blockZ < Mth.floor(region.minZ()) || blockZ > Mth.floor(region.maxZ())) return false;
+        return region.minY() == null || blockY >= region.minY() && blockY <= region.maxY();
     }
 
     /**
@@ -743,10 +913,44 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         entity.getPersistentData().putString("SFGameVehicleSlot", definition.id());
         entity.getPersistentData().putString("SFGameVehicleRole", definition.role().id());
         entity.addTag("sfgame_vehicle");
+        applyVehicleHealth(entity, definition);
         level.addFreshEntity(entity);
         fillVehicleEnergy(entity, definition);
         fillVehicleAmmo(entity, definition);
         return entity;
+    }
+
+    private void applyVehicleHealth(Entity entity, BreakthroughVehicleDefinition definition) {
+        if (definition.health() <= 0.0D) return;
+        if (applySuperbWarfareHealth(entity, definition.health())) return;
+        if (entity instanceof LivingEntity living) {
+            var attribute = living.getAttribute(Attributes.MAX_HEALTH);
+            if (attribute != null) attribute.setBaseValue(definition.health());
+            living.setHealth(Math.max(1.0F, (float) Math.min(definition.health(), living.getMaxHealth())));
+        }
+    }
+
+    /**
+     * Superb Warfare vehicles are not LivingEntity instances; their effective
+     * max health comes from VehicleData computed from the entity's Override
+     * JSON. DataLoader's Gson uses UPPER_CAMEL_CASE, so the field is MaxHealth.
+     */
+    private boolean applySuperbWarfareHealth(Entity entity, double configuredHealth) {
+        Class<?> type = entity.getClass();
+        if (!type.getName().startsWith("com.atsuishio.superbwarfare.")) return false;
+        try {
+            Method setOverride = type.getMethod("setOverride", String.class);
+            Object data = type.getMethod("data").invoke(entity);
+            setOverride.invoke(entity, "{\"MaxHealth\":" + configuredHealth + "}");
+            data.getClass().getMethod("update").invoke(data);
+            type.getMethod("setHealth", float.class).invoke(entity, (float) configuredHealth);
+            return true;
+        } catch (NoSuchMethodException exception) {
+            return false;
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            SFGame.LOGGER.warn("Could not apply custom health to vehicle entity {}", type, exception);
+            return false;
+        }
     }
 
     private void fillVehicleEnergy(Entity entity, BreakthroughVehicleDefinition definition) {
@@ -793,6 +997,7 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         });
         spawnedVehicles.clear();
         vehicleCooldowns.clear();
+        vehicleResetTicks.clear();
     }
     private boolean allPointsCaptured(ArenaMap map) {
         return currentSector(map).points().stream().allMatch(point -> pointStates.get(point.id()).owner() == attacker);
@@ -924,7 +1129,7 @@ public final class BreakthroughRuntime implements MatchModeRuntime {
         return Component.translatable(key);
     }
     private static Component teamName(TeamSide side) { return Component.translatable("sfgame.team." + side.id()); }
-    private static String displayId(String id) { return id.toUpperCase(Locale.ROOT); }
+    private static String displayId(String id) { return id; }
     private static BossEvent.BossBarColor color(TeamSide side) {
         return switch (side) {
             case RED -> BossEvent.BossBarColor.RED; case BLUE -> BossEvent.BossBarColor.BLUE;

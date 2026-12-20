@@ -99,7 +99,8 @@ public final class MapConfigRegistry {
         try {
             JsonObject document = readDocument(target);
             JsonObject mapObject = MapConfigJson.write(map);
-            if (!document.has("parent") && !document.has("Parent")) {
+            if (!document.has("parent") && !document.has("Parent")
+                    && !document.has("parents") && !document.has("Parents")) {
                 mapObject.addProperty("parent", MapParentRef.parse("base", modeId).canonical());
             }
             for (Map.Entry<String, JsonElement> entry : document.entrySet()) {

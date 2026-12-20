@@ -18,6 +18,22 @@ final class MatchManagerGameModeTest {
     @TempDir Path directory;
 
     @Test
+    void devOverlayMatchesCaptureBoxWithoutExtraBlock() {
+        BoxCaptureRegion region = new BoxCaptureRegion(
+                "minecraft:overworld", 10.0, 13.0, -5.0, -2.0, 60, 70);
+        java.util.List<com.sfgame.network.MatchSnapshot.DevRegion> regions = new java.util.ArrayList<>();
+
+        MatchManager.addDevRegion(null, regions, region, 0xFFFFFF, 0x30);
+
+        assertEquals(1, regions.size());
+        com.sfgame.network.MatchSnapshot.DevRegion overlay = regions.get(0);
+        assertEquals(10.01, overlay.minX(), 1e-9);
+        assertEquals(12.99, overlay.maxX(), 1e-9);
+        assertEquals(-4.99, overlay.minZ(), 1e-9);
+        assertEquals(-2.01, overlay.maxZ(), 1e-9);
+    }
+
+    @Test
     void runningAllowlistEditingUsesSurvivalSoForgeReceivesBreakEvents() {
         assertEquals(GameType.SURVIVAL,
                 MatchManager.participantGameTypeAtMatchStart(true));
@@ -127,7 +143,7 @@ final class MatchManagerGameModeTest {
         assertTrue(MatchManager.supportsSupply(GameModeRegistry.BREAKTHROUGH));
         assertTrue(MatchManager.supportsSupply(GameModeRegistry.CAPTURE_THE_FLAG));
         assertTrue(MatchManager.supportsSupply(GameModeRegistry.DOMINATION));
-        assertFalse(MatchManager.supportsSupply(GameModeRegistry.TEAM_DEATHMATCH));
+        assertTrue(MatchManager.supportsSupply(GameModeRegistry.TEAM_DEATHMATCH));
         assertFalse(new com.sfgame.data.MatchRules(GameModeRegistry.BREAKTHROUGH).economyEnabled());
     }
 

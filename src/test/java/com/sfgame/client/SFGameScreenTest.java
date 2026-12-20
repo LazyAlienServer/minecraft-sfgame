@@ -38,6 +38,12 @@ final class SFGameScreenTest {
     }
 
     @Test
+    void respawnCardsKeepCompactTwoColumnHeight() {
+        assertEquals(64, SFGameScreen.respawnSectionHeight(2));
+        assertEquals(100, SFGameScreen.respawnSectionHeight(3));
+    }
+
+    @Test
     void respawnLabelsUseSourceTypeAndDirectBeaconName() {
         var squad = SFGameScreen.respawnLabel(new com.sfgame.network.MatchSnapshot.RespawnOption(
                 "squad:id", "squad", "Alpha")).getContents();

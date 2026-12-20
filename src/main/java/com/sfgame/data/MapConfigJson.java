@@ -9,8 +9,10 @@ import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongArrayTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.NumericTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
@@ -98,7 +100,19 @@ public final class MapConfigJson {
         }
         JsonPrimitive primitive = element.getAsJsonPrimitive();
         if (primitive.isBoolean()) return primitive.getAsBoolean() ? ByteTag.ONE : ByteTag.ZERO;
-        if (primitive.isNumber()) return DoubleTag.valueOf(primitive.getAsDouble());
+        if (primitive.isNumber()) {
+            String raw = primitive.getAsString();
+            if (raw.indexOf('.') >= 0 || raw.indexOf('e') >= 0 || raw.indexOf('E') >= 0) {
+                return DoubleTag.valueOf(primitive.getAsDouble());
+            }
+            try {
+                long value = Long.parseLong(raw);
+                if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) return IntTag.valueOf((int) value);
+                return LongTag.valueOf(value);
+            } catch (NumberFormatException ignored) {
+                return DoubleTag.valueOf(primitive.getAsDouble());
+            }
+        }
         return StringTag.valueOf(primitive.getAsString());
     }
 

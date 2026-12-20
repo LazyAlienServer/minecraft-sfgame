@@ -7,6 +7,9 @@
   "mixins": [
     "LevelBlockProtectionMixin"
   ],
+  "client": [
+    "LocalPlayerAimSprintMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

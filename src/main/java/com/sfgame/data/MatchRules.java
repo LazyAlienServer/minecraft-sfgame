@@ -25,6 +25,9 @@ public final class MatchRules {
     public static final int DEFAULT_BREAKTHROUGH_RESPAWN_SECONDS = 10;
     public static final int DEFAULT_BREAKTHROUGH_ATTACK_ROUNDS = 1;
     public static final int DEFAULT_BREAKTHROUGH_LEGS = 0;
+    public static final int DEFAULT_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS = 5 * 60;
+    public static final int MIN_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS = 1;
+    public static final int MAX_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS = 3600;
     public static final int DEFAULT_RESPAWN_PROTECTION_SECONDS = 3;
     public static final int DEFAULT_RESULT_SECONDS = 20;
     public static final int DEFAULT_MAP_RESTORE_DELAY_TICKS = 0;
@@ -83,6 +86,7 @@ public final class MatchRules {
     private DominationBossBar dominationBossBar;
     private BreakthroughVariant breakthroughVariant;
     private int breakthroughLegs;
+    private int breakthroughVehicleUnmannedClearSeconds;
     private int breakthroughAttackRounds;
     private TeamSide breakthroughAttacker;
     private TeamSide breakthroughDefender;
@@ -148,6 +152,7 @@ public final class MatchRules {
     public int breakthroughAttackRounds() { return breakthroughAttackRounds; }
     public BreakthroughVariant breakthroughVariant() { return breakthroughVariant; }
     public int breakthroughLegs() { return breakthroughLegs; }
+    public int breakthroughVehicleUnmannedClearSeconds() { return breakthroughVehicleUnmannedClearSeconds; }
     public TeamSide breakthroughAttacker() { return breakthroughAttacker; }
     public TeamSide breakthroughDefender() { return breakthroughDefender; }
     public CtfVariant ctfVariant() { return ctfVariant; }
@@ -220,6 +225,11 @@ public final class MatchRules {
     }
     public void breakthroughAttackRounds(int value) { breakthroughAttackRounds = clamp(value, 0, 100); }
     public void breakthroughLegs(int value) { breakthroughLegs = clamp(value, 0, 1); }
+    public void breakthroughVehicleUnmannedClearSeconds(int value) {
+        breakthroughVehicleUnmannedClearSeconds = clamp(value,
+                MIN_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS,
+                MAX_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS);
+    }
     public void breakthroughAttacker(TeamSide value) { breakthroughAttacker = playable(value, TeamSide.RED); }
     public void breakthroughDefender(TeamSide value) { breakthroughDefender = playable(value, TeamSide.BLUE); }
     public void ctfVariant(CtfVariant value) { ctfVariant = value == null ? CtfVariant.CLASSIC : value; }
@@ -248,6 +258,7 @@ public final class MatchRules {
         syncHoldSeconds = 45;
         attackerTickets = 100;
         sectorTransitionSeconds = 10;
+        breakthroughVehicleUnmannedClearSeconds = DEFAULT_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS;
         captainVoteSeconds = 15;
         captainReplacementVoteSeconds = 10;
         squadMaxMembers = DEFAULT_SQUAD_MAX_MEMBERS;
@@ -326,6 +337,7 @@ public final class MatchRules {
         tag.putString("DominationBossBar", dominationBossBar.id());
         tag.putString("BreakthroughVariant", breakthroughVariant.name().toLowerCase(java.util.Locale.ROOT));
         tag.putInt("BreakthroughLegs", breakthroughLegs);
+        tag.putInt("BreakthroughVehicleUnmannedClearSeconds", breakthroughVehicleUnmannedClearSeconds);
         tag.putString("BreakthroughAttacker", breakthroughAttacker.id());
         tag.putString("BreakthroughDefender", breakthroughDefender.id());
         tag.putString("CtfVariant", ctfVariant.id());
@@ -386,6 +398,9 @@ public final class MatchRules {
         if (tag.contains("DominationBossBar")) dominationBossBar(DominationBossBar.parse(tag.getString("DominationBossBar")));
         if (tag.contains("BreakthroughVariant")) breakthroughVariant(BreakthroughVariant.valueOf(tag.getString("BreakthroughVariant").toUpperCase(java.util.Locale.ROOT)));
         if (tag.contains("BreakthroughLegs")) breakthroughLegs(tag.getInt("BreakthroughLegs"));
+        if (tag.contains("BreakthroughVehicleUnmannedClearSeconds")) {
+            breakthroughVehicleUnmannedClearSeconds(tag.getInt("BreakthroughVehicleUnmannedClearSeconds"));
+        }
         if (tag.contains("BreakthroughAttacker")) breakthroughAttacker(TeamSide.fromId(tag.getString("BreakthroughAttacker")));
         if (tag.contains("BreakthroughDefender")) breakthroughDefender(TeamSide.fromId(tag.getString("BreakthroughDefender")));
         if (tag.contains("CtfVariant")) ctfVariant(CtfVariant.fromId(tag.getString("CtfVariant")));

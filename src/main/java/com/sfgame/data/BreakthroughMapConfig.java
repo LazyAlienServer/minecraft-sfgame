@@ -1,5 +1,6 @@
 package com.sfgame.data;
 
+import com.sfgame.game.StartIssue;
 import com.sfgame.game.TeamSide;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -73,16 +74,35 @@ public final class BreakthroughMapConfig {
     public void clearVehicles() { vehicles.clear(); }
     public boolean configured() { return validate().isEmpty(); }
     public List<String> validate() {
-        List<String> errors = new ArrayList<>();
-        if (attacker == TeamSide.NONE || defender == TeamSide.NONE || attacker == defender) errors.add("Breakthrough needs different attacker and defender teams");
-        if (sectors.isEmpty()) errors.add("Breakthrough map needs at least one sector");
-        if (sectors.size() > MAX_SECTORS) errors.add("Breakthrough map has more than 16 sectors");
-        if (vehicles.size() > MAX_VEHICLES) errors.add("Breakthrough map has more than 16 vehicles");
-        sectors().forEach(sector -> errors.addAll(sector.validate()));
+        return validateIssues().stream().map(StartIssue::message).toList();
+    }
+    public List<StartIssue> validateIssues() {
+        return validateIssues(attacker == TeamSide.NONE || defender == TeamSide.NONE || attacker == defender
+                ? List.of(TeamSide.RED, TeamSide.BLUE) : teams());
+    }
+
+    public List<StartIssue> validateIssues(List<TeamSide> respawnTeams) {
+        List<StartIssue> errors = new ArrayList<>();
+        if (attacker == TeamSide.NONE || defender == TeamSide.NONE || attacker == defender) errors.add(StartIssue.of("Breakthrough needs different attacker and defender teams"));
+        if (sectors.isEmpty()) {
+            errors.add(StartIssue.suggestion("Breakthrough map needs at least one sector",
+                    "/sfgame sector add"));
+        }
+        if (sectors.size() > MAX_SECTORS) errors.add(StartIssue.of("Breakthrough map has more than 16 sectors"));
+        if (vehicles.size() > MAX_VEHICLES) errors.add(StartIssue.of("Breakthrough map has more than 16 vehicles"));
+        List<TeamSide> configuredTeams = respawnTeams == null || respawnTeams.isEmpty()
+                ? List.of(TeamSide.RED, TeamSide.BLUE) : respawnTeams;
+        sectors().forEach(sector -> errors.addAll(sector.validateIssues(configuredTeams)));
         vehicles.forEach(vehicle -> {
-            if (vehicle.spawn() == null) errors.add("Vehicle " + vehicle.id() + " needs a spawn position");
+            if (vehicle.spawn() == null) errors.add(StartIssue.of("Vehicle " + vehicle.id() + " needs a spawn position"));
             if (vehicle.respawnSeconds() < 1 || vehicle.respawnSeconds() > 3600) {
-                errors.add("Vehicle " + vehicle.id() + " respawn seconds must be between 1 and 3600");
+                errors.add(StartIssue.of("Vehicle " + vehicle.id() + " respawn seconds must be between 1 and 3600"));
+            }
+            if (vehicle.health() != 0.0D && (vehicle.health() < BreakthroughVehicleDefinition.MIN_HEALTH
+                    || vehicle.health() > BreakthroughVehicleDefinition.MAX_HEALTH)) {
+                errors.add(StartIssue.of("Vehicle " + vehicle.id() + " health must be between "
+                        + (long) BreakthroughVehicleDefinition.MIN_HEALTH + " and "
+                        + (long) BreakthroughVehicleDefinition.MAX_HEALTH));
             }
         });
         return errors;

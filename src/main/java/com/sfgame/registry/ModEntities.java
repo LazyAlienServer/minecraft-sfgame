@@ -1,6 +1,7 @@
 package com.sfgame.registry;
 
 import com.sfgame.SFGame;
+import com.sfgame.entity.CapturePointMarkerEntity;
 import com.sfgame.entity.DeployableBeaconEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
@@ -19,6 +20,14 @@ public final class ModEntities {
                     .clientTrackingRange(64)
                     .updateInterval(1)
                     .build(SFGame.MOD_ID + ":respawn_beacon"));
+
+    public static final RegistryObject<EntityType<CapturePointMarkerEntity>> CAPTURE_POINT_MARKER =
+            ENTITY_TYPES.register("capture_point_marker", () -> EntityType.Builder
+                    .of(CapturePointMarkerEntity::new, MobCategory.MISC)
+                    .sized(0.0F, 0.0F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .build(SFGame.MOD_ID + ":capture_point_marker"));
 
     private ModEntities() { }
 }

@@ -161,6 +161,11 @@ final class MatchRulesTest {
         assertEquals(10, rules.respawnSeconds());
         assertEquals(MatchRules.DEFAULT_BREAKTHROUGH_ATTACK_ROUNDS, rules.breakthroughAttackRounds());
         assertEquals(MatchRules.DEFAULT_BREAKTHROUGH_LEGS, rules.breakthroughLegs());
+        assertEquals(300, rules.breakthroughVehicleUnmannedClearSeconds());
+        rules.breakthroughVehicleUnmannedClearSeconds(0);
+        assertEquals(MatchRules.MIN_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS, rules.breakthroughVehicleUnmannedClearSeconds());
+        rules.breakthroughVehicleUnmannedClearSeconds(99_999);
+        assertEquals(MatchRules.MAX_BREAKTHROUGH_VEHICLE_UNMANNED_CLEAR_SECONDS, rules.breakthroughVehicleUnmannedClearSeconds());
         rules.attackerTickets(MatchRules.UNLIMITED_TICKETS);
         rules.sectorTransitionSeconds(12);
         rules.captainVoteSeconds(20);
@@ -171,6 +176,7 @@ final class MatchRulesTest {
         rules.defenderCaptureWeight(1.6);
         rules.breakthroughVariant(BreakthroughVariant.CAPTAIN);
         rules.breakthroughLegs(2);
+        rules.breakthroughVehicleUnmannedClearSeconds(420);
         rules.breakthroughAttacker(TeamSide.YELLOW);
         rules.breakthroughAttackRounds(100);
         assertEquals(100, rules.breakthroughAttackRounds());
@@ -193,6 +199,7 @@ final class MatchRulesTest {
         assertEquals(1.6, restored.defenderCaptureWeight());
         assertEquals(BreakthroughVariant.CAPTAIN, restored.breakthroughVariant());
         assertEquals(1, restored.breakthroughLegs());
+        assertEquals(420, restored.breakthroughVehicleUnmannedClearSeconds());
         assertEquals(TeamSide.YELLOW, restored.breakthroughAttacker());
         assertEquals(1, restored.breakthroughAttackRounds());
         assertEquals(TeamSide.GREEN, restored.breakthroughDefender());

@@ -18,8 +18,11 @@ import java.util.List;
 public final class BreakthroughVehicleDefinition {
     public static final double DEFAULT_SPAWN_Y_OFFSET = 0.2D;
     public static final String DEFAULT_AMMO_ITEM = "superbwarfare:creative_ammo_box";
+    public static final int DEFAULT_RESPAWN_SECONDS = 5 * 60;
     public static final int MAX_AMMO_ENTRIES = 16;
     public static final int MAX_AMMO_COUNT = 4096;
+    public static final double MIN_HEALTH = 1.0D;
+    public static final double MAX_HEALTH = 1_000_000.0D;
 
     public record AmmoEntry(String itemId, int count) {
         public AmmoEntry {
@@ -60,6 +63,7 @@ public final class BreakthroughVehicleDefinition {
     private int respawnSeconds;
     private double spawnYOffset = DEFAULT_SPAWN_Y_OFFSET;
     private int energyPercent = 100;
+    private double health;
     private final List<AmmoEntry> ammo = new ArrayList<>();
 
     public BreakthroughVehicleDefinition(String id, String entityId, Role role,
@@ -79,6 +83,7 @@ public final class BreakthroughVehicleDefinition {
     public int respawnSeconds() { return respawnSeconds; }
     public double spawnYOffset() { return spawnYOffset; }
     public int energyPercent() { return energyPercent; }
+    public double health() { return health; }
     public List<AmmoEntry> ammo() { return List.copyOf(ammo); }
 
     public void entityId(String value) { entityId = SFGameId.normalizeResource(value); }
@@ -103,6 +108,14 @@ public final class BreakthroughVehicleDefinition {
         }
         energyPercent = value;
     }
+    public void health(double value) {
+        if (!Double.isFinite(value) || value < MIN_HEALTH || value > MAX_HEALTH) {
+            throw new IllegalArgumentException("Vehicle health must be between " + (long) MIN_HEALTH
+                    + " and " + (long) MAX_HEALTH);
+        }
+        health = value;
+    }
+    public void clearHealth() { health = 0.0D; }
     public void setAmmo(String itemId, int count) {
         AmmoEntry entry = new AmmoEntry(itemId, count);
         ammo.removeIf(existing -> existing.itemId().equals(entry.itemId()));
@@ -126,6 +139,7 @@ public final class BreakthroughVehicleDefinition {
         tag.putInt("RespawnSeconds", respawnSeconds);
         tag.putDouble("SpawnYOffset", spawnYOffset);
         tag.putInt("EnergyPercent", energyPercent);
+        if (health > 0.0D) tag.putDouble("Health", health);
         ListTag ammoList = new ListTag();
         ammo.forEach(entry -> ammoList.add(entry.save()));
         tag.put("Ammo", ammoList);
@@ -135,11 +149,16 @@ public final class BreakthroughVehicleDefinition {
     public static BreakthroughVehicleDefinition load(CompoundTag tag) {
         Role role = Role.fromId(tag.getString("Role"));
         if (role == null) role = Role.ATTACKER;
+        int respawnSeconds = tag.contains("RespawnSeconds")
+                ? tag.getInt("RespawnSeconds") : DEFAULT_RESPAWN_SECONDS;
         BreakthroughVehicleDefinition definition = new BreakthroughVehicleDefinition(tag.getString("Id"),
                 tag.getString("Entity"), role, ArenaPosition.load(tag.getCompound("Spawn")),
-                Math.max(1, tag.getInt("RespawnSeconds")));
-        if (tag.contains("SpawnYOffset", Tag.TAG_DOUBLE)) definition.spawnYOffset(tag.getDouble("SpawnYOffset"));
-        if (tag.contains("EnergyPercent", Tag.TAG_INT)) definition.energyPercent(tag.getInt("EnergyPercent"));
+                Math.max(1, respawnSeconds));
+        if (tag.contains("SpawnYOffset")) definition.spawnYOffset(tag.getDouble("SpawnYOffset"));
+        if (tag.contains("EnergyPercent")) definition.energyPercent(tag.getInt("EnergyPercent"));
+        if (tag.contains("Health")) {
+            try { definition.health(tag.getDouble("Health")); } catch (IllegalArgumentException ignored) { }
+        }
         if (tag.contains("Ammo", Tag.TAG_LIST)) {
             definition.clearAmmo();
             ListTag list = tag.getList("Ammo", Tag.TAG_COMPOUND);
@@ -154,6 +173,7 @@ public final class BreakthroughVehicleDefinition {
     @Override
     public String toString() {
         return id + "=" + entityId + " (" + role.id() + ", " + respawnSeconds + "s, yOffset="
-                + spawnYOffset + ", energy=" + energyPercent + "%, ammo=" + ammo + ")";
+                + spawnYOffset + ", energy=" + energyPercent + "%, health="
+                + (health > 0.0D ? health : "default") + ", ammo=" + ammo + ")";
     }
 }

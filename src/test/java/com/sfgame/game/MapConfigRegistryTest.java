@@ -3,6 +3,7 @@ package com.sfgame.game;
 import com.sfgame.classsystem.ClassRegistry;
 import com.sfgame.data.ArenaPosition;
 import com.sfgame.data.SFGameSavedData;
+import com.sfgame.data.SpawnTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -128,6 +129,55 @@ final class MapConfigRegistryTest {
     }
 
     @Test
+    void roundTripsPointTeamRespawnsAndVehicleIntegersInsideMapJson() {
+        SFGameSavedData source = new SFGameSavedData();
+        assertTrue(source.selectMode(GameModeRegistry.BREAKTHROUGH));
+        var sector = new com.sfgame.data.BreakthroughSectorDefinition("S1", 1);
+        sector.addSpawn(true, new ArenaPosition("minecraft:overworld", 0, 64, 0, 0, 0));
+        sector.addSpawn(false, new ArenaPosition("minecraft:overworld", 5, 64, 5, 0, 0));
+        var inside = SpawnTarget.dot(new ArenaPosition("minecraft:overworld", 1, 64, 1, 0, 0));
+        var nearby = SpawnTarget.region(new com.sfgame.data.BoxCaptureRegion(
+                "minecraft:overworld", 2, 4, 2, 4, 60, 80));
+        var point = new com.sfgame.data.CapturePointDefinition("A",
+                new com.sfgame.data.SquareCaptureRegion("minecraft:overworld", 1, 1, 3, 60, 80), 1)
+                .withInsideTargets(TeamSide.RED, java.util.List.of(inside))
+                .withNearbyTargets(TeamSide.RED, java.util.List.of(nearby));
+        sector.addPoint(point);
+        source.activeMap().breakthrough().addSector(sector);
+        var vehicle = new com.sfgame.data.BreakthroughVehicleDefinition("vehicle_test",
+                "superbwarfare:ah_6", com.sfgame.data.BreakthroughVehicleDefinition.Role.DEFENDER,
+                new ArenaPosition("minecraft:overworld", 8, 65, 8, 90, 0), 600);
+        vehicle.energyPercent(55);
+        vehicle.spawnYOffset(1.5D);
+        vehicle.health(250.0D);
+        vehicle.setAmmo("minecraft:apple", 3);
+        source.activeMap().breakthrough().addVehicle(vehicle);
+
+        MapConfigRegistry registry = new MapConfigRegistry();
+        registry.useConfigRoot(directory);
+        assertTrue(registry.reload(source).isEmpty());
+
+        SFGameSavedData restored = new SFGameSavedData();
+        MapConfigRegistry second = new MapConfigRegistry();
+        second.useConfigRoot(directory);
+        assertTrue(second.reload(restored).isEmpty());
+        assertTrue(restored.selectMode(GameModeRegistry.BREAKTHROUGH));
+        var restoredSector = restored.activeMap().breakthrough().sector("S1").orElseThrow();
+        var restoredPoint = restoredSector.point("A").orElseThrow();
+        assertEquals(1, restoredPoint.respawnsFor(TeamSide.RED).inside().size());
+        assertEquals(1, restoredPoint.respawnsFor(TeamSide.RED).nearby().size());
+        assertTrue(restoredPoint.respawnsFor(TeamSide.RED).nearby().get(0).isRegion());
+        assertTrue(restoredPoint.respawnsFor(TeamSide.BLUE).inside().isEmpty());
+        var restoredVehicle = restored.activeMap().breakthrough().vehicle("vehicle_test").orElseThrow();
+        assertEquals(600, restoredVehicle.respawnSeconds());
+        assertEquals(55, restoredVehicle.energyPercent());
+        assertEquals(1.5D, restoredVehicle.spawnYOffset());
+        assertEquals(250.0D, restoredVehicle.health());
+        assertEquals(3, restoredVehicle.ammo().stream()
+                .filter(entry -> entry.itemId().equals("minecraft:apple")).findFirst().orElseThrow().count());
+    }
+
+    @Test
     void keepsRulesAndLongClassProfilesBesideMapJson() throws Exception {
         SFGameSavedData data = new SFGameSavedData();
         MapConfigRegistry maps = new MapConfigRegistry();
@@ -241,6 +291,49 @@ final class MapConfigRegistryTest {
                 Files.readString(defaultClasses));
         assertTrue(classes.containsForTeam(GameModeRegistry.TEAM_DEATHMATCH, "child", TeamSide.RED, "child_only"));
     }
+    @Test
+    void ruleInheritanceSupportsSlashAndMultipleParentsWithPriority() throws Exception {
+        SFGameSavedData data = new SFGameSavedData();
+        MapConfigRegistry maps = new MapConfigRegistry();
+        maps.useConfigRoot(directory);
+        assertTrue(maps.reload(data).isEmpty());
+        RuleConfigRegistry rules = new RuleConfigRegistry();
+        rules.useConfigRoot(directory);
+        assertTrue(rules.reload(data).isEmpty());
+        for (String id : new String[]{"parent_a", "parent_b", "child"}) {
+            assertTrue(data.createMap(id));
+            maps.createMap(GameModeRegistry.TEAM_DEATHMATCH, id);
+        }
+        assertTrue(rules.reload(data).isEmpty(), () -> rules.errors().toString());
+
+        rules.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_a", "scoreLimit", 70);
+        rules.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_a", "timeLimitSeconds", 300);
+        rules.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_b", "scoreLimit", 80);
+        rules.setInt(GameModeRegistry.TEAM_DEATHMATCH, "parent_b", "respawnSeconds", 7);
+        rules.setParents(GameModeRegistry.TEAM_DEATHMATCH, "child", java.util.List.of(
+                "tdm/parent_a", "tdm/parent_b"));
+        rules.resetMap(GameModeRegistry.TEAM_DEATHMATCH, "child");
+
+        Path child = directory.resolve("maps").resolve("tdm").resolve("child").resolve("map.json");
+        assertTrue(Files.readString(child).contains("\"parents\""));
+        assertEquals(70, rules.rules(GameModeRegistry.TEAM_DEATHMATCH, "child",
+                data.rules(GameModeRegistry.TEAM_DEATHMATCH)).scoreLimit());
+        assertEquals(300, rules.rules(GameModeRegistry.TEAM_DEATHMATCH, "child",
+                data.rules(GameModeRegistry.TEAM_DEATHMATCH)).timeLimitSeconds());
+        assertEquals(7, rules.rules(GameModeRegistry.TEAM_DEATHMATCH, "child",
+                data.rules(GameModeRegistry.TEAM_DEATHMATCH)).respawnSeconds());
+        assertEquals(java.util.List.of("tdm/parent_a", "tdm/parent_b"),
+                rules.parents(GameModeRegistry.TEAM_DEATHMATCH, "child"));
+
+        RuleConfigRegistry restored = new RuleConfigRegistry();
+        restored.useConfigRoot(directory);
+        assertTrue(restored.reload(data).isEmpty(), () -> restored.errors().toString());
+        assertEquals(java.util.List.of("tdm/parent_a", "tdm/parent_b"),
+                restored.parents(GameModeRegistry.TEAM_DEATHMATCH, "child"));
+        assertEquals(70, restored.rules(GameModeRegistry.TEAM_DEATHMATCH, "child",
+                data.rules(GameModeRegistry.TEAM_DEATHMATCH)).scoreLimit());
+    }
+
     @Test
     void supportsCrossModeRuleAndClassParents() throws Exception {
         SFGameSavedData data = new SFGameSavedData();

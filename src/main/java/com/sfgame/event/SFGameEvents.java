@@ -211,11 +211,37 @@ public final class SFGameEvents {
     @SubscribeEvent
     public static void leftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (isSelectionTool(player, event.getItemStack())) return;
         MatchManager manager = MatchManager.get();
         if ((manager.phase() == MatchPhase.RESULT || manager.state(player).participating())
                 && !manager.canBreakBlock(player, event.getPos(), event.getLevel().getBlockState(event.getPos()))) {
             displayMapEditDenial(player, event.getPos(), event.getLevel().getBlockState(event.getPos()));
         }
+    }
+
+    /**
+     * WorldEdit-like selection tool: the vanilla wooden hoe left-click sets
+     * pos1 and right-click sets pos2, only for administrators (permission 2).
+     */
+    private static boolean isSelectionTool(ServerPlayer player, net.minecraft.world.item.ItemStack stack) {
+        return player.hasPermissions(2) && stack.is(net.minecraft.world.item.Items.WOODEN_HOE);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void selectionToolLeftClick(PlayerInteractEvent.LeftClickBlock event) {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!isSelectionTool(player, event.getItemStack())) return;
+        event.setCanceled(true);
+        SFGameCommands.handleSelectionTool(player, event.getPos(), true);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void selectionToolRightClick(PlayerInteractEvent.RightClickBlock event) {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!isSelectionTool(player, event.getItemStack())) return;
+        event.setCanceled(true);
+        event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+        SFGameCommands.handleSelectionTool(player, event.getPos(), false);
     }
 
     private static void displayMapEditDenial(ServerPlayer player, net.minecraft.core.BlockPos pos,

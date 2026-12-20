@@ -28,27 +28,34 @@ Windows 构建命令：
 3. 分别站在大厅及需要启用的队伍出生点执行；至少配置两个队伍，黄队和绿队可选：
 
 ```text
-/sfgame spawn set lobby
+/sfgame spawn set dot lobby
 /sfgame spawn setdefault lobby
-/sfgame spawn set red
-/sfgame spawn set blue
-/sfgame spawn set yellow
-/sfgame spawn set green
+/sfgame spawn set dot red
+/sfgame spawn set dot blue
+/sfgame spawn set dot yellow
+/sfgame spawn set dot green
+
+/sfgame spawn team <red|blue|yellow|green> add dot
+/sfgame spawn team <red|blue|yellow|green> add box [full]
+/sfgame spawn team <red|blue|yellow|green> add square <半径>
+/sfgame spawn team <red|blue|yellow|green> list
+/sfgame spawn team <red|blue|yellow|green> remove <序号>
+/sfgame spawn team <red|blue|yellow|green> clear
 
 /sfgame spawn list <red|blue|yellow|green>
 /sfgame spawn remove <red|blue|yellow|green> <序号>
 /sfgame spawn clear <red|blue|yellow|green>
 /sfgame spawn clear lobby
 
-/sfgame spawn region add <red|blue|yellow|green>
-/sfgame spawn region list <red|blue|yellow|green>
-/sfgame spawn region remove <red|blue|yellow|green> <序号>
-/sfgame spawn region clear <red|blue|yellow|green>
+/sfgame spawn set region add <red|blue|yellow|green>
+/sfgame spawn set region list <red|blue|yellow|green>
+/sfgame spawn set region remove <red|blue|yellow|green> <序号>
+/sfgame spawn set region clear <red|blue|yellow|green>
 ```
 
-出生区域使用与点位相同的 `/sfgame pos1`、`/sfgame pos2` 选择两个角方块；配置区域后，该阵营在部署和重生时会随机选择区域内的一列地表并落在该列的地面高度上。地图可同时保留固定出生点，此时出生区域优先；突破模式仍按 sector 的 attacker/defender 出生点部署，出生区域只作为其缺失时的回退。
+出生点与出生区域统一保存在同一目标池：点使用管理员当前位置，`box` 使用 `/sfgame pos1`、`/sfgame pos2` 选出的两个方块角（默认沿用两端 Y 区间，显式 `full` 覆盖全高度），`square` 使用当前位置中心与半径。每次 `add` 都会追加一个目标，可混合多个点、长方形、正方形，并允许不同目标位于不同维度。部署或重生时在所有目标中随机选择，选中的区域若找不到可站立位置则自动尝试其他目标。候选位置会检查区域高度、下方可站立地面和玩家两格净空，墙柱或低顶列会被跳过。突破模式的 sector 出生点也迁移至 `/sfgame spawn sector`，与本段普通队伍出生点互不替代；突破模式仍优先使用当前 sector 的攻守出生目标池，为空时才回退到地图队伍目标池。
 
-4. 使用 `/team join` 或 `/sfgame team set <玩家> <red|blue|random>` 分配队伍。
+4. 使用 `/team join` 或 `/sfgame team join <玩家> <red|blue|random>` 分配队伍。
 5. 玩家按 `M`（或执行 `/sfgame menu`）选择职业并加入。菜单使用深色按钮；职业以配置文件 `icon` 指定物品的正方形卡片显示，职业过多时将鼠标放在卡片区域并滚动滚轮即可左右浏览。
 6. 执行 `/sfgame status` 检查开赛条件，然后执行 `/sfgame start`。
 
@@ -78,12 +85,14 @@ SFGame 新建默认队伍时会自动将红方设为原版 `red`、蓝方设为�
 /sfgame stop
 /sfgame reset
 /sfgame reload
-/sfgame joinnow <玩家>
+/sfgame joinnow <玩家选择器>
 
 /sfgame team status
 /sfgame team bind <red|blue|yellow|green> <原版队伍>
+/sfgame team join <玩家选择器> <red|blue|yellow|green|random>
+/sfgame team join <red|blue|yellow|green|random> <玩家选择器>
 /sfgame team set <玩家选择器> <red|blue|yellow|green|random>
-/sfgame team remove <玩家>
+/sfgame team remove <玩家选择器>
 
 /sfgame mode list
 /sfgame mode status
@@ -101,7 +110,7 @@ SFGame 新建默认队伍时会自动将红方设为原版 `red`、蓝方设为�
 /sfgame rule list
 /sfgame rule get <规则>
 /sfgame rule set <规则> <值>
-/sfgame rule inherit <base|地图ID>
+/sfgame rule inherit <base|模式/地图ID|地图ID> [更多父级...]
 /sfgame rule reset
 
 /sfgame dev
@@ -112,7 +121,7 @@ SFGame 新建默认队伍时会自动将红方设为原版 `red`、蓝方设为�
 /sfgame class set <玩家> <职业ID>
 ```
 
-规则统一通过 `/sfgame rule` 管理，并按“模式目录 → 地图目录”保存。每张地图的规则都写在该地图目录的 `map.json` 中；`parent: "base"` 使用模式内置基线，`parent: "<地图ID>"` 继承同模式另一张地图的 `map.json`。`list`、`get` 和命令补全只显示当前模式适用的规则，其他模式的专属规则会被隐藏并拒绝执行。`maxPlayers`、`scoreLimit`、`timeLimitSeconds`、`showUnlimitedTime`、`startCountdownSeconds`、`respawnSeconds`、`respawnProtectionSeconds` 和 `resultSeconds` 是通用规则。`resultSeconds` 默认是 20 秒，即比赛结算后等待 20 秒返回大厅。
+规则统一通过 `/sfgame rule` 管理，并按“模式目录 → 地图目录”保存。每张地图的规则都写在该地图目录的 `map.json` 中；`parent` / `parents` 可指向 `base`、同模式地图或带模式前缀的 `模式/地图ID`（如 `breakthrough/default`）。配置多个父级时按书写顺序从高到低决定优先级，靠前父级显式配置的规则优先；某个键只有靠后父级配置时使用靠后父级的值，最后才回退到 base 默认值。`list`、`get` 和命令补全只显示当前模式适用的规则，其他模式的专属规则会被隐藏并拒绝执行。`maxPlayers`、`scoreLimit`、`timeLimitSeconds`、`showUnlimitedTime`、`startCountdownSeconds`、`respawnSeconds`、`respawnProtectionSeconds` 和 `resultSeconds` 是通用规则。`resultSeconds` 默认是 20 秒，即比赛结算后等待 20 秒返回大厅。
 
 ### 规则参数完整说明
 
@@ -145,6 +154,7 @@ SFGame 新建默认队伍时会自动将红方设为原版 `red`、蓝方设为�
 | `attackerTickets` | 100 | -1，或 1～10000 | 突破、CTF assault | 进攻方剩余兵力；`-1` 表示无限兵力。设定后当前阶段/回合立即改为该值。无限兵力默认不显示 TICKETS 项，可用 `showUnlimitedTickets` 显示“无限”。 |
 | `showUnlimitedTickets` | false | true/false | 突破、CTF assault | 当 `attackerTickets=-1` 时，是否在计分板显示“无限”；默认隐藏 TICKETS 项。 |
 | `sectorTransitionSeconds` | 10 | 0～60 | 突破 | 攻陷一个 sector 后的整备和安全部署时间。 |
+| `breakthroughVehicleUnmannedClearSeconds` | 300 | 1～3600 | 突破 | 无人载具离开出生点超过 2 格后，持续无人达到该秒数即回收并进入该槽位的重生冷却；默认 300 秒（5 分钟），对局中修改立即生效。 |
 | `captainVoteSeconds` | 15 | 1～120 | 突破 captain | 首次队长投票时长。 |
 | `captainReplacementVoteSeconds` | 10 | 1～120 | 突破 captain | 队长掉线、离队或换队后的补选时长。 |
 | `attackerCaptainGlowing` | true | true/false | 突破 captain | 是否让进攻方队长使用发光轮廓；队长不占用头盔栏。 |
@@ -175,7 +185,7 @@ SFGame 新建默认队伍时会自动将红方设为原版 `red`、蓝方设为�
 /sfgame rule reset
 ```
 
-`rule set` 修改当前选中模式和地图的覆盖值并立即写入该地图目录的 `map.json`。`rule reset` 只清除当前地图的规则覆盖并继续使用 parent；`rule inherit <parent>` 可切换 parent。
+`rule set` 修改当前选中模式和地图的覆盖值并立即写入该地图目录的 `map.json`。`rule reset` 只清除当前地图的规则覆盖并继续使用 parents；`rule inherit <parent> [parent...]` 可切换或设置多个有优先级的父级，例如 `/sfgame rule inherit breakthrough/default tdm/default`。
 
 配置按“模式目录 → base/地图目录”组织：
 
@@ -211,12 +221,14 @@ tdm/default      指定模式的普通地图
 保存到 JSON 时统一规范为 `<模式ID>/<地图ID>`。因此同模式和跨模式继承使用同一套循环、缺失引用校验。跨模式规则只继承子模式也支持的同名规则；例如占点地图继承 TDM 时会继承 `maxPlayers`、`scoreLimit` 等通用规则，但不会导入目标模式不支持的专属规则。职业配置则完整继承 parent 职业池。
 
 管理员修改地图坐标、出生点、点位、旗帜或规则后，相应字段才写入当前地图的 `map.json`；修改职业时才在当前地图 `classes.json` 中增加覆盖字段。地图的读取和修改只使用当前地图文件夹、parent 链和最终的 `base/` 文件，不读取模式级 `rules/<mode>.json`、`classes/<mode>.json` 或 `defaults.json`。
-单人开发测试使用全局命令 `/sfgame dev`。每次执行会切换开启/关闭状态；状态写入当前世界，切换模式或地图后仍然保持。开启后允许只有一名参赛玩家开局，但地图、出生点、队伍绑定、职业/TACZ 资源和模式配置仍必须有效。开启期间所有客户端会看到配置可视化：占点/突破点位、CTF 夺旗区域、出生点与出生区域分别用半透明彩色盒体标出（点位为白色，出生与旗帜按阵营着色），无需额外客户端模组开关：
+单人开发测试使用全局命令 `/sfgame dev`。每次执行会切换开启/关闭状态；状态写入当前世界，切换模式或地图后仍然保持。开启后允许只有一名参赛玩家开局，但地图、出生点、队伍绑定、职业/TACZ 资源和模式配置仍必须有效。开启期间所有客户端会看到配置可视化：占点/突破点位、CTF 夺旗区域、出生点与出生区域分别用无填充的彩色线框轮廓标出（点位为白色，出生与旗帜按阵营着色）。未设置高度（`full`）的点位区域线框覆盖该维度从最低建筑高度到最高建筑高度的完整高度，不再只显示地表附近的短盒；所有可视化区域均只绘制边框，不绘制面，无需额外客户端模组开关：
 
 ```text
 /sfgame dev
 /sfgame start
 ```
+
+dev 模式下将准星朝向任意区域轮廓时，轮廓旁会同时显示多个命中区域各自的精简标签（用途、归属队伍/角色、多个目标时的 `#序号`），并自动错开避免标签重叠；打开 F3 后同一标签展开显示类型、真实队伍、sector/point、角色/槽位、序号/总数、维度、坐标范围与尺寸。标签只使用客户端本地化文本与已同步的结构化区域元数据，并随准星移动贴在对应轮廓边缘。空间上相互重叠的区域轮廓会按重叠组内各区域的颜色沿边缘分段交错绘制（类似警戒条纹），重叠区域越多颜色越多；当前 `pos1/pos2` 选区保持独立青色轮廓不参与混色。占点模式的点位展示实体使用对应队伍颜色与同色系底色，处于争夺、被推进或回退状态时按周期闪烁提示。
 
 测试结束后再次执行同一命令即可关闭，恢复正式的双方（或多方）参赛人数检查：
 
@@ -226,7 +238,9 @@ tdm/default      指定模式的普通地图
 
 `rule list`、`rule get`、`rule set` 会根据当前 `/sfgame mode select <模式ID>` 隐藏并拒绝其他模式专属参数。例如当前是 TDM 时，`scoreIntervalSeconds`、`attackerTickets` 和 `ctfFlagReturnSeconds` 都不能使用。
 
-`/sfgame team set` 和 `/sfgame team remove` 使用多玩家实体参数，支持玩家名以及 `@a`、`@p`、`@r` 等原版选择器。例如：`/sfgame team set @a random`。
+`/sfgame team join`、`/sfgame team set`、`/sfgame team remove` 和 `/sfgame joinnow` 都使用多玩家实体参数，支持玩家名以及 `@a`、`@p`、`@r` 等原版选择器。分配队伍使用 `join` 子命令：例如：`/sfgame team join @a random`、`/sfgame team join @a red` 或原版 join 风格的 `/sfgame team join red @a`；旧形式 `/sfgame team set @a random` 仍兼容。`/sfgame team` 不再直接接受玩家名。`joinnow` 支持一次处理多个目标，例如：`/sfgame joinnow @a`。
+
+管理员（权限等级 2）手持原版木锄头即可使用类似 WorldEdit 小木斧的选区工具：左键方块设置 pos1，右键方块设置 pos2；选区以 WorldEdit CUI 风格的纯边框显示，无需执行 `/sfgame pos1`/`pos2`。木锄头仅在管理员手中生效，普通玩家仍按原版使用。
 
 ### 全局命令参数
 
@@ -247,8 +261,8 @@ tdm/default      指定模式的普通地图
 | `/sfgame stop` | 安全停止当前比赛、清理 HUD/实体并返回大厅。 |
 | `/sfgame reset` | 清空当前地图的比赛运行状态和比分；不会删除地图点位或职业文件。 |
 | `/sfgame reload` | 热重载职业、当前各模式/地图规则 JSON 和 CTF 商店。规则立即影响当前局；职业重载不会强制替换存活玩家装备。 |
-| `/sfgame joinnow <玩家>` | 管理员允许一名中途玩家立即加入当前局。当前人数达到 `maxPlayers` 或玩家未选有效职业时拒绝。 |
-| `/sfgame pos1`、`/sfgame pos2` | 记录准星指向的方块，供所有 box 区域命令使用；最大选择距离为 128 格。两点的维度必须相同；`pos1`/`pos2` 是全局临时选择，不是地图坐标。 |
+| `/sfgame joinnow <玩家选择器>` | 管理员允许一名或多名中途玩家立即加入当前局，支持 `@a` 等原版多目标选择器。玩家没有队伍时自动按人数最少阵营分队；未选择职业时自动选择该阵营的默认职业；当前人数达到 `maxPlayers` 时拒绝超出部分。 |
+| `/sfgame pos1`、`/sfgame pos2` | 记录准星指向的方块，供所有 box 区域命令使用；最大选择距离为 128 格。两点的维度必须相同；`pos1`/`pos2` 是全局临时选择，不是地图坐标。管理员也可手持原版木锄头左键设置 pos1、右键设置 pos2，并实时渲染 CUI 风格选区边框。 |
 | `/sfgame mode list` | 列出 `tdm`、`domination`、`breakthrough`、`ctf` 等可用模式。 |
 | `/sfgame mode select <模式ID>` | 选择当前世界后续编辑和开赛使用的模式；比赛进行中禁止切换。 |
 | `/sfgame map list` | 列出当前模式的所有地图及启用状态。 |
@@ -258,9 +272,9 @@ tdm/default      指定模式的普通地图
 | `/sfgame map setname <显示名称>` | 设置当前地图的显示名称；只写入当前模式地图目录的 `map.json`，不会修改文件夹名或地图 ID。 |
 | `/sfgame map remove <地图ID>` | 删除当前模式下指定地图的全部持久化配置；比赛中不可用，执行前请确认 ID。 |
 
-`<玩家>` 使用单个在线玩家参数，`<玩家选择器>` 使用原版多实体选择器，因此 `/sfgame team set @a random` 会一次处理所有在线玩家；`@a`、`@p`、`@r` 的筛选规则与原版 `/team` 相同。管理员命令统一要求权限等级 2。
+`<玩家选择器>` 使用原版多实体选择器，因此 `/sfgame team join @a random`、`/sfgame team set @a random` 和 `/sfgame joinnow @a` 会一次处理所有在线玩家；`@a`、`@p`、`@r` 的筛选规则与原版 `/team` 相同。`joinnow` 对无队伍玩家自动分队，对未选职业的玩家自动选择默认职业。管理员命令统一要求权限等级 2。
 
-地图按照“模式 → 地图”保存。当前内置模式 ID 为 `tdm`、`domination`、`breakthrough` 和 `ctf`，每个模式可以拥有多张地图。`/sfgame spawn setdefault lobby` 将管理员当前位置保存为全局默认大厅；世界首次加载时若尚未配置，会自动使用主世界原版出生点。`/sfgame spawn set lobby` 为当前地图设置覆盖点，`/sfgame spawn clear lobby` 清除覆盖并恢复使用全局默认大厅。长方形区域统一将准星对准两个角方块，依次执行根命令 `/sfgame pos1`、`/sfgame pos2`，再执行对应模式的 `set box` 或 `add box` 命令；两个端点方块都会完整包含在区域内。团队竞技和占点地图可启用红、蓝、黄、绿中的 2～4 个阵营：某阵营只要至少配置一个出生点，就视为该地图启用该阵营；地图至少需要两个启用阵营。每次执行 `/sfgame spawn set <队伍>` 都会追加出生点，玩家部署时从本队坐标中随机选择。随机分队只会使用当前地图已启用阵营，并优先分配人数最少的阵营；也支持 `/sfgame team set random @a` 的随机参数顺序。使用 `/sfgame spawn list` 查看带序号坐标，通过 `remove` 或 `clear` 管理。突破模式地图改用每个 sector 的攻守角色出生点，配置方法见下文。旧版单个红蓝出生点会自动迁移为对应列表中的第 1 个点。比赛进行时禁止修改地图与出生点。
+地图按照“模式 → 地图”保存。当前内置模式 ID 为 `tdm`、`domination`、`breakthrough` 和 `ctf`，每个模式可以拥有多张地图。`/sfgame spawn setdefault lobby` 将管理员当前位置保存为全局默认大厅；世界首次加载时若尚未配置，会自动使用主世界原版出生点。`/sfgame spawn set dot lobby` 为当前地图设置覆盖点，`/sfgame spawn clear lobby` 清除覆盖并恢复使用全局默认大厅。长方形区域统一将准星对准两个角方块，依次执行根命令 `/sfgame pos1`、`/sfgame pos2`，再执行对应模式的 `set box` 或 `add box` 命令；两个端点方块都会完整包含在区域内。团队竞技和占点地图可启用红、蓝、黄、绿中的 2～4 个阵营：某阵营只要至少配置一个出生点，就视为该地图启用该阵营；地图至少需要两个启用阵营。每次执行 `/sfgame spawn set dot <队伍>` 都会追加出生点，玩家部署时从本队坐标中随机选择。随机分队只会使用当前地图已启用阵营，并优先分配人数最少的阵营；也支持 `/sfgame team join random @a` 的随机参数顺序。使用 `/sfgame spawn list` 查看带序号坐标，通过 `remove` 或 `clear` 管理。突破模式地图改用每个 sector 的攻守角色出生点，配置方法见下文。旧版单个红蓝出生点会自动迁移为对应列表中的第 1 个点。比赛进行时禁止修改地图与出生点。
 地图显示名称与地图 ID 分离：文件夹仍使用 `<地图ID>`，`map.json` 中的 `displayName` 仅用于管理员菜单和对局计分板标题。未设置 `displayName` 时自动使用地图 ID。例：
 
 ```json
@@ -271,34 +285,49 @@ tdm/default      指定模式的普通地图
 }
 ```
 
-SFGame 自有 ID（地图、模式、sector、点位、职业及职业配置继承 ID）可以字母或数字开头，支持单个字母和单个数字，例如 `a`、`1`、`a1`、`1a`。后续字符可使用字母、数字和下划线；输入的大写字母会统一按小写 ID 处理；模式、地图、点位、sector、职业及配置继承 ID 的查询均不区分大小写。枪械、物品和附件等 Minecraft/TACZ 资源 ID 仍遵循其原有的命名空间格式。
+SFGame 自有 ID（地图、模式、sector、点位、职业及职业配置继承 ID）可以字母或数字开头，支持单个字母和单个数字，例如 `a`、`1`、`a1`、`1a`。后续字符可使用字母、数字和下划线。模式、地图、职业及配置继承 ID 的查询不区分大小写；sector 与点位 ID 区分大小写并保留原始大小写，例如 `SectorA` 与 `sectora`、`A` 与 `a` 是不同的 ID。枪械、物品和附件等 Minecraft/TACZ 资源 ID 仍遵循其原有的命名空间格式。
 
 ### 大厅、出生点和原版队伍参数
 
 `<阵营>` 只能是 `red`、`blue`、`yellow`、`green`。它代表 SFGame 阵营，不是颜色文字本身；SFGame 会把它绑定到一个原版 `/team` 名称。
-地图按照“模式目录 → 地图目录”保存，主文档路径为 `<存档>/serverconfig/sfgame/maps/<模式>/<地图>/map.json`。当前内置模式 ID 为 `tdm`、`domination`、`breakthrough` 和 `ctf`，每个模式可以拥有多张地图。`/sfgame spawn setdefault lobby` 将管理员当前位置保存为全局默认大厅；世界首次加载时若尚未配置，会自动使用主世界原版出生点。`/sfgame spawn set lobby` 为当前地图设置覆盖点，`/sfgame spawn clear lobby` 清除覆盖并恢复使用全局默认大厅。长方形区域统一将准星对准两个角方块，依次执行根命令 `/sfgame pos1`、`/sfgame pos2`，再执行对应模式的 `set box` 或 `add box` 命令；两个端点方块都会完整包含在区域内。团队竞技和占点地图可启用红、蓝、黄、绿中的 2～4 个阵营：某阵营只要至少配置一个出生点，就视为该地图启用该阵营；地图至少需要两个启用阵营。每次执行 `/sfgame spawn set <队伍>` 都会追加出生点，玩家部署时从本队坐标中随机选择。随机分队只会使用当前地图已启用阵营，并优先分配人数最少的阵营；也支持 `/sfgame team set random @a` 的随机参数顺序。使用 `/sfgame spawn list` 查看带序号坐标，通过 `remove` 或 `clear` 管理。突破模式地图改用每个 sector 的攻守角色出生点，配置方法见下文。旧版单个红蓝出生点会自动迁移为对应列表中的第 1 个点。比赛进行时禁止修改地图与出生点。
+地图按照“模式目录 → 地图目录”保存，主文档路径为 `<存档>/serverconfig/sfgame/maps/<模式>/<地图>/map.json`。当前内置模式 ID 为 `tdm`、`domination`、`breakthrough` 和 `ctf`，每个模式可以拥有多张地图。`/sfgame spawn setdefault lobby` 将管理员当前位置保存为全局默认大厅；世界首次加载时若尚未配置，会自动使用主世界原版出生点。`/sfgame spawn set dot lobby` 为当前地图设置覆盖点，`/sfgame spawn clear lobby` 清除覆盖并恢复使用全局默认大厅。长方形区域统一将准星对准两个角方块，依次执行根命令 `/sfgame pos1`、`/sfgame pos2`，再执行对应模式的 `set box` 或 `add box` 命令；两个端点方块都会完整包含在区域内。团队竞技和占点地图可启用红、蓝、黄、绿中的 2～4 个阵营：某阵营只要至少配置一个出生点，就视为该地图启用该阵营；地图至少需要两个启用阵营。每次执行 `/sfgame spawn set dot <队伍>` 都会追加出生点，玩家部署时从本队坐标中随机选择。随机分队只会使用当前地图已启用阵营，并优先分配人数最少的阵营；也支持 `/sfgame team join random @a` 的随机参数顺序。使用 `/sfgame spawn list` 查看带序号坐标，通过 `remove` 或 `clear` 管理。突破模式地图改用每个 sector 的攻守角色出生点，配置方法见下文。旧版单个红蓝出生点会自动迁移为对应列表中的第 1 个点。比赛进行时禁止修改地图与出生点。
 ```text
 /sfgame spawn setdefault lobby
-/sfgame spawn set lobby
+/sfgame spawn set dot lobby
 /sfgame spawn clear lobby
-/sfgame spawn set <阵营>
+/sfgame spawn set dot <阵营>
+/sfgame spawn set region add <阵营>
+/sfgame spawn set region list <阵营>
+/sfgame spawn set region remove <阵营> <序号>
+/sfgame spawn set region clear <阵营>
 /sfgame spawn list <阵营>
 /sfgame spawn remove <阵营> <序号>
 /sfgame spawn clear <阵营>
 
+/sfgame spawn team <阵营> add dot
+/sfgame spawn team <阵营> add box [full]
+/sfgame spawn team <阵营> add square <半径>
+/sfgame spawn team <阵营> list
+/sfgame spawn team <阵营> remove <序号>
+/sfgame spawn team <阵营> clear
+
 /sfgame team status
 /sfgame team bind <阵营> <原版队伍名>
+/sfgame team join <玩家选择器> <阵营|random>
+/sfgame team join <阵营|random> <玩家选择器>
 /sfgame team set <玩家选择器> <阵营|random>
 /sfgame team set random <玩家选择器>
 /sfgame team remove <玩家选择器>
 ```
 
 - `spawn setdefault lobby` 保存全局默认大厅；只有没有当前地图大厅覆盖时才使用它。
-- `spawn set lobby` 保存当前模式/地图的大厅覆盖；`spawn clear lobby` 删除覆盖并回退到默认大厅。
-- `spawn set <阵营>` 每执行一次就追加一个出生点，坐标包含维度、位置和朝向；`list` 输出的序号从 1 开始。
-- `spawn remove` 删除指定序号，`spawn clear` 删除该阵营全部出生点。出生点列表为空的阵营不会被视为该地图启用阵营。
+- `spawn set dot lobby` 保存当前模式/地图的大厅覆盖；`spawn clear lobby` 删除覆盖并回退到默认大厅。
+- `spawn set dot <阵营>` 每执行一次就追加一个出生点，坐标包含维度、位置和朝向；`list` 输出的序号从 1 开始。
+- `spawn set region add|list|remove|clear <阵营>` 管理该阵营的出生区域；`spawn remove` 删除指定目标，`spawn clear` 删除该阵营全部出生目标。`spawn team` 是统一的点/区域入口：`dot` 保存当前位置，`box [full]` 保存 `pos1`/`pos2` 矩形，`square <半径>` 保存当前位置正方形；每个阵营的目标池可同时包含多个点与多个区域，部署时随机跨目标、跨维度选择，并对无站位的区域自动回退到其他目标。出生目标为空的阵营不会被视为该地图启用阵营。
+- `spawn sector <sector> attacker|defender add dot|box [full]|square <半径>|list|remove|clear` 管理该 sector 攻守出生目标；必须跟随 `sector` 指定。突破模式只读取当前 sector 的攻守目标池，不使用普通队伍出生目标作为正常来源。
+- `spawn point <sector> <点位> <阵营> inside|nearby add dot|box [full]|square <半径>|list|remove|clear` 管理每个队伍在该点位独立的 `inside` 和 `nearby` 重生目标池；每个目标池都可以包含多个固定点和多个区域。`inside` 用于点位稳定，`nearby` 用于争夺/被攻击状态，解析时按队伍选择并从该队伍自己的目标池随机落点，区域无站位时尝试同池其他目标。点位 `inside`/`nearby` 必须与点位同维度，`inside` 目标必须完全位于点位区域内。
 - `team bind` 只保存绑定关系，不改原版队伍的名称、前缀、颜色等显示规则；默认队伍创建时会设置红/蓝颜色，管理员随后可继续用 `/team modify` 调整。
-- `team set` 会把玩家加入绑定的原版队伍；`random` 按当前地图启用阵营中人数最少者分配，人数相同时随机。`team remove` 让玩家离开原版队伍；比赛中下一 Tick 会转为旁观并排入下一局。
+- `team join <玩家选择器> <阵营|random>` 或 `team join <阵营|random> <玩家选择器>`（以及兼容的 `team set` 形式）会把玩家加入绑定的原版队伍；`random` 按当前地图启用阵营中人数最少者分配，人数相同时随机。`team remove` 让玩家离开原版队伍；比赛中下一 Tick 会转为旁观并排入下一局。
 
 ## 职业配置
 
@@ -431,8 +460,8 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 ```text
 /sfgame pos1
 /sfgame pos2
-/sfgame point add box <点位ID>
-/sfgame point add square <点位ID> <半径>
+/sfgame point add box [点位ID] [full]
+/sfgame point add square [点位ID] <半径>
 /sfgame point set box <点位ID>
 /sfgame point set center <点位ID>
 /sfgame point set radius <点位ID> <半径>
@@ -445,12 +474,12 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame point clear
 ```
 
-`async` 同时开放所有点；`sync` 每局随机排列点位，一次只开放并显示一个点，切换时会提示“A 已失守，下一目标：B”并播放提示音，完成本轮全部点位后结算。点位 ID 支持单个字母或单个数字，输入的大写字母会按同一小写 ID 保存。长方形使用两个角点，正方形使用管理员脚下中心与半径；未设置高度时覆盖全部高度。占点默认每 1 秒为每个已归属活动点增加 1 分。
+`async` 同时开放所有点；`sync` 每局随机排列点位，一次只开放并显示一个点，切换时会提示“A 已失守，下一目标：B”并播放提示音，完成本轮全部点位后结算。点位 ID 支持字母、数字和下划线，区分大小写并保留原始大小写：`A` 与 `a` 是两个不同点位，命令查找、保存、删除和界面显示均使用精确 ID。新增点位省略 ID 时自动使用当前作用域内下一个未使用的字母 ID（从 `A` 开始，依次 `B`、`C`…，跳过已占用项）；创建命令的名称参数会补全该下一个字母，修改、删除、查询命令的 `<point>` 不提供补全。`add box` 默认使用 `pos1`/`pos2` 两个方块各自的 Y 坐标作为高度上下限；只有显式填写 `full` 参数时才覆盖全部高度，`full` 不加入补全列表。长方形使用两个角点，正方形使用管理员脚下中心与半径，默认覆盖全部高度。占点默认每 1 秒为每个已归属活动点增加 1 分。
 
 | 点位参数 | 说明 |
 | --- | --- |
-| `<点位ID>` | 当前地图内唯一的小写资源式 ID，支持 `a`、`1`、`alpha_1` 等。最多 16 个点位。 |
-| `box` | 使用最近一次 `/sfgame pos1` 与 `/sfgame pos2` 作为两个角点，形成长方体；两点维度和坐标必须有效。 |
+| `<点位ID>` | 当前地图内唯一的大小写敏感 ID，支持 `A`、`a`、`1`、`Alpha_1` 等；`add` 时可省略并自动分配下一个可用大写字母。最多 16 个点位。 |
+| `box [full]` | 使用最近一次 `/sfgame pos1` 与 `/sfgame pos2` 作为两个角点，形成长方体；默认高度取两端方块的 Y 区间，只有带 `full` 时覆盖全部高度。两点维度和坐标必须有效。 |
 | `square <半径>` | 以执行命令者当前脚部位置为中心，形成 `|ΔX|≤半径`、`|ΔZ|≤半径` 的正方形；半径 1～256。 |
 | `set center` | 将已有 square 点的中心移动到执行者当前位置。 |
 | `set radius` | 修改已有 square 点半径，范围 1～256；与其他点重叠时拒绝。 |
@@ -479,13 +508,13 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 
 人数差计算开启时，占领速度为基础速度乘以第一名与第二名人数差，再乘以系数 `k`，最终受最大倍率限制。比赛中使用原版 Bossbar 显示点位进度，名称按 `dominationBossBar` 显示为 `A - 1000分`（分数）或 `A - 00:10`（时间），不再显示“点位 A”。
 
-占点模式会在每个当前开放点的中心上方显示发光悬浮字母。`async` 显示全部活动点，`sync` 只显示当前随机开放点；切点和比赛结束时会自动清理。
+占点模式会在每个当前开放点的中心上方显示发光悬浮字母，字母外围显示队伍颜色的线框高亮，线框可穿透方块看到。`async` 显示全部活动点，`sync` 只显示当前随机开放点；切点和比赛结束时会自动清理。
 
 ## 突破模式
 
 使用 `/sfgame mode select breakthrough` 选择突破模式。该模式严格使用两个阵营：管理员指定一个进攻阵营和一个防守阵营。地图由 1～16 个有序 sector 构成，每个 sector 包含 1～16 个同时开放的点位，并分别保存进攻方和防守方出生点。
 
-进攻方必须同时控制当前 sector 的全部点位才能推进。点位初始归防守方，进攻方需要先中立化再占领；在整个 sector 完成前，防守方可以修复和夺回点位。推进后旧 sector 锁定，经过默认 10 秒整备期，全员无死亡记录地部署到下一个 sector；阶段完成、下一阶段开始和目标刷新都会通过主标题、副标题及聊天消息提示。当前开放点会显示 Bossbar 和中心上方的发光悬浮字母。
+进攻方必须同时控制当前 sector 的全部点位才能推进。点位初始归防守方，进攻方需要先中立化再占领；在整个 sector 完成前，防守方可以修复和夺回点位。推进后旧 sector 锁定，经过默认 10 秒整备期，全员无死亡记录地部署到下一个 sector；阶段完成、下一阶段开始和目标刷新都会通过主标题、副标题及聊天消息提示。当前开放点会显示 Bossbar 和中心上方的发光悬浮字母，字母外围显示可穿透方块的队伍颜色线框高亮。
 
 ### 最小建图流程
 
@@ -494,7 +523,7 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 ```text
 /sfgame mode select breakthrough
 /sfgame map create example
-/sfgame spawn set lobby
+/sfgame spawn set dot lobby
 
 /sfgame rule set breakthroughVariant normal
 /sfgame rule set breakthroughLegs 0
@@ -505,22 +534,30 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame pos1
 /sfgame pos2
 /sfgame sector point add box first a
-/sfgame sector spawn add first attacker
-/sfgame sector spawn add first defender
+/sfgame spawn sector first attacker add dot
+/sfgame spawn sector first defender add dot
+/sfgame spawn point first a red inside add dot
+/sfgame spawn point first a red nearby add dot
+/sfgame spawn point first a blue inside add dot
+/sfgame spawn point first a blue nearby add dot
 
 /sfgame sector add second
 /sfgame sector point add square second b 6
-/sfgame sector spawn add second attacker
-/sfgame sector spawn add second defender
+/sfgame spawn sector second attacker add dot
+/sfgame spawn sector second defender add dot
+/sfgame spawn point second b red inside add dot
+/sfgame spawn point second b red nearby add dot
+/sfgame spawn point second b blue inside add dot
+/sfgame spawn point second b blue nearby add dot
 
-/sfgame team set <进攻玩家> red
-/sfgame team set <防守玩家> blue
+/sfgame team join <进攻玩家> red
+/sfgame team join <防守玩家> blue
 /sfgame class validate
 /sfgame status
 /sfgame start
 ```
 
-每条 `sector spawn add` 都使用管理员当前站立位置，并可重复执行以添加多个随机出生点。方形点使用管理员当前位置作为中心；长方形点将准星依次对准两个角方块并执行 `/sfgame pos1` 和 `/sfgame pos2`。未设置高度时点位覆盖该维度全部高度。
+`sector spawn` 已全部迁移到 `/sfgame spawn sector`，必须先指定 `sector`；每个 `add` 都使用管理员当前站立位置或选区并可重复执行，追加多个点/区域目标。点位重生的 `inside`/`nearby` 按队伍分别通过 `/sfgame spawn point` 配置，每个队伍、每个槽位都可添加多个固定点或区域；开赛缺失时会以可点击的 `[快速生成]` 填入命令到聊天栏。方形点使用管理员当前位置作为中心；长方形点将准星依次对准两个角方块并执行 `/sfgame pos1` 和 `/sfgame pos2`。`add box` 默认取两端 Y 区间，仅 `full` 覆盖全部高度。
 
 ### 模式与 sector 指令
 
@@ -531,7 +568,7 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame rule set breakthroughDefender <red|blue|yellow|green>
 /sfgame rule breakthrough status
 
-/sfgame sector add <sectorID>
+/sfgame sector add [sectorID]
 /sfgame sector set order <sectorID> <1-16>
 /sfgame sector list
 /sfgame sector status <sectorID>
@@ -559,56 +596,63 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 | `breakthroughVariant` | `normal` / `captain` | `normal` 没有队长选举；`captain` 只为当前进攻方选举队长，防守方不选举。 |
 | `breakthroughLegs` | `0` / `1` | `0` 只进行一次攻防；`1` 完成一次轮换后双方各进攻一次。 |
 | `breakthroughAttacker` / `breakthroughDefender` | 两个不同阵营 | 固定地图的进攻/防守角色与出生点；换 leg 时阵营角色不互换，只交换双方玩家名单。 |
-| `<sectorID>` | 资源式 ID | 一个有序攻防阶段，最多 16 个；`sector set order` 的序号决定基础顺序。 |
-| `<pointID>` | 资源式 ID | sector 内的占领点；同一 sector 内不得重叠，不同 sector 可以复用区域。 |
+| `<sectorID>` | 资源式 ID | 一个有序攻防阶段，最多 16 个；`sector add` 可省略并从 `A` 开始自动分配下一个可用大写字母，`sector set order` 的序号决定基础顺序。 |
+| `<pointID>` | 资源式 ID | sector 内的占领点；同一 sector 内不得重叠，不同 sector 可以复用区域；新增时可省略并自动分配该 sector 内下一个可用大写字母。 |
 | `attacker` / `defender` | 角色关键字 | sector 出生点按角色保存，不直接写阵营；双赛段换边时角色坐标自动换用。 |
-| `inside` / `nearby` | 重生位置类型 | `inside` 是点内安全重生坐标；`nearby` 是点争夺或不安全时使用的点外附近坐标。 |
+| `inside` / `nearby` | 重生目标槽位 | 每个队伍各自拥有独立目标池；`inside` 用于已归属且稳定点位，`nearby` 用于争夺/被推进状态。支持多个点或区域并随机回退。 |
 
-`sector point set respawn` 只记录管理员当前位置，不会自动寻找安全位置；编辑地图时必须分别站在点内和点外安全位置各执行一次。删除 sector 或点位会同时删除其阶段归属、Bossbar 和重生配置，比赛进行中禁止修改。
+`/sfgame spawn point <sectorID> <点位ID> <阵营> inside|nearby add dot|box|square ...` 用于配置每队重生目标；`dot` 记录管理员当前位置，`box` 使用选区，`square <半径>` 使用当前位置。`inside` 必须位于点位区域内，`nearby` 必须与点位同维度。删除 sector 或点位会同时删除其阶段归属、Bossbar 和重生配置，比赛进行中禁止修改。
 
 ### Sector 点位指令
 
 ```text
 /sfgame pos1
 /sfgame pos2
-/sfgame sector point add box <sectorID> <点位ID>
-/sfgame sector point add square <sectorID> <点位ID> <半径>
+/sfgame sector point add box <sectorID> [点位ID] [full]
+/sfgame sector point add square <sectorID> [点位ID] <半径>
 /sfgame sector point set box <sectorID> <点位ID>
 /sfgame sector point set radius <sectorID> <点位ID> <半径>
 /sfgame sector point set height <sectorID> <点位ID> full
 /sfgame sector point set height <sectorID> <点位ID> <minY> <maxY>
-/sfgame sector point set respawn <sectorID> <点位ID> inside
-/sfgame sector point set respawn <sectorID> <点位ID> nearby
 /sfgame sector point remove <sectorID> <点位ID>
 ```
 
-同一个 sector 内的点位不可重叠；不同 sector 可以复用区域和点位 ID。sector 与点位 ID 均支持单个字母或单个数字；字母显示时会自动转为大写，数字保持不变。每个突破点位都必须配置两个重生坐标：站在点位区域内部执行 `inside`，站在该点附近的安全位置执行 `nearby`。两者必须和点位处于同一维度，缺少任意一个都会阻止开赛。
+同一个 sector 内的点位不可重叠；不同 sector 可以复用区域和点位 ID。sector 与点位 ID 均支持字母、数字和下划线，区分大小写并保留原始输入大小写；命令查找、删除、补给触发器匹配与 HUD 展示均使用精确 ID，例如 `SectorA` 与 `sectora` 不同。`sector add`、`sector point add box`、`sector point add square` 以及占点 `point add` 均可在创建时省略名称自动分配下一个可用大写字母 ID（`A`、`B`…）；创建命令的名称参数会补全该下一个字母，`sector add`、修改、删除、查询的 ID 参数仍补全当前地图已有 sector，`<point>` 的修改、删除、查询不提供补全。`sector point add box` 同样默认取 `pos1`/`pos2` 的方块 Y 区间，只有显式填写 `full` 时才使用全高度，`full` 不加入补全列表。每个突破点位都必须配置两个重生坐标：站在点位区域内部执行 `inside`，站在该点附近的安全位置执行 `nearby`。两者必须和点位处于同一维度，缺少任意一个都会阻止开赛。
 
 ### Sector 出生点指令
 
 ```text
-/sfgame sector spawn add <sectorID> <attacker|defender>
-/sfgame sector spawn list <sectorID> <attacker|defender>
-/sfgame sector spawn remove <sectorID> <attacker|defender> <序号>
-/sfgame sector spawn clear <sectorID> <attacker|defender>
+/sfgame spawn sector <sectorID> attacker add dot
+/sfgame spawn sector <sectorID> attacker add box [full]
+/sfgame spawn sector <sectorID> attacker add square <半径>
+/sfgame spawn sector <sectorID> attacker list
+/sfgame spawn sector <sectorID> attacker remove <序号>
+/sfgame spawn sector <sectorID> attacker clear
+
+/sfgame spawn point <sectorID> <点位ID> <阵营> inside add dot|box [full]|square <半径>
+/sfgame spawn point <sectorID> <点位ID> <阵营> inside list|remove <序号>|clear
+/sfgame spawn point <sectorID> <点位ID> <阵营> nearby add dot|box [full]|square <半径>
+/sfgame spawn point <sectorID> <点位ID> <阵营> nearby list|remove <序号>|clear
 ```
 
-每个 sector 必须至少有一个进攻出生点和一个防守出生点。突破模式只读取这些 sector 角色出生点，不要求也不读取 `/sfgame spawn set red`、`blue`、`yellow` 或 `green` 的全局阵营出生点。换 leg 时交换的是两个阵营中的玩家名单，地图中的 `attacker` 和 `defender` 角色及坐标保持不变，无需重新配置。
+每个 sector 必须至少有一个进攻出生目标和一个防守出生目标。突破模式读取当前 sector 的进攻/防守目标池，不读取 `/sfgame spawn set dot red`、`blue`、`yellow` 或 `green` 的普通阵营目标作为正常来源；每个点位还必须为当前进攻、防守两个阵营分别配置 `inside`、`nearby` 目标。每个目标池支持多个点与区域，解析时随机跨目标/跨维度选择并对无效区域回退；开赛校验缺失配置时显示可点击填入聊天栏的 `[快速生成]` 命令。换 leg 时交换的是两个阵营中的玩家名单，地图中的 `attacker` 和 `defender` 角色及坐标保持不变，无需重新配置。
 
 ### 突破模式载具
 
 突破模式支持按“载具槽位”生成外部载具模组注册的实体。SFGame 不硬编码卓越前线的实体类，而是读取实体资源 ID（例如 `superbwarfare:<实体名>`）；开赛校验会检查该实体是否已在当前服务器注册。缺少对应载具模组或实体 ID 写错会阻止开赛。每个槽位最多同时存在一个实体，实体被摧毁或移除后才开始该槽位的重生计时，计时结束才会生成下一辆，不会因为 Tick 重复生成。
 
 ```text
-/sfgame rule breakthrough vehicle add <槽位ID> <实体资源ID> <attacker|defender> <重生秒数>
+/sfgame rule breakthrough vehicle add <实体资源ID> <attacker|defender> [重生秒数]
 /sfgame rule breakthrough vehicle set <槽位ID>
-/sfgame rule breakthrough vehicle set entity <槽位ID> <实体资源ID>
-/sfgame rule breakthrough vehicle set role <槽位ID> <attacker|defender>
-/sfgame rule breakthrough vehicle set interval <槽位ID> <重生秒数>
-/sfgame rule breakthrough vehicle set offset <槽位ID> <Y轴偏移>
-/sfgame rule breakthrough vehicle set energy <槽位ID> <0-100>
-/sfgame rule breakthrough vehicle set ammo <槽位ID> <弹药物品ID> <数量>
-/sfgame rule breakthrough vehicle set ammo <槽位ID> none
+/sfgame rule breakthrough vehicle set <槽位ID> entity <实体资源ID>
+/sfgame rule breakthrough vehicle set <槽位ID> role <attacker|defender>
+/sfgame rule breakthrough vehicle set <槽位ID> interval <重生秒数>
+/sfgame rule breakthrough vehicle set <槽位ID> offset <Y轴偏移>
+/sfgame rule breakthrough vehicle set <槽位ID> energy <0-100>
+/sfgame rule breakthrough vehicle set <槽位ID> health <血量>
+/sfgame rule breakthrough vehicle set <槽位ID> health default
+/sfgame rule breakthrough vehicle set <槽位ID> ammo <弹药物品ID> <数量>
+/sfgame rule breakthrough vehicle set <槽位ID> ammo none
 /sfgame rule breakthrough vehicle ammo add <槽位ID> <弹药物品ID> <数量>
 /sfgame rule breakthrough vehicle ammo remove <槽位ID> <弹药物品ID>
 /sfgame rule breakthrough vehicle ammo clear <槽位ID>
@@ -619,11 +663,26 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame rule breakthrough vehicle clear
 ```
 
-`vehicle add` 使用管理员当前位置作为基准生成点；`vehicle set` 将已有槽位移动到当前位置。载具只继承管理员的水平朝向（yaw），俯仰角始终固定为 `0°`，因此低头执行设置指令也不会让载具垂直生成。生成时还会应用槽位的 Y 轴偏移，默认 `+0.2` 格，可用 `set offset` 在 `-64～64` 之间修改。重生秒数范围为 1～3600，地图最多配置 16 个槽位。`attacker`/`defender` 用于标记该槽位服务的当前角色，双赛段交换攻守时角色含义随赛段变化；生成位置不会自动移动。
+`vehicle add` 自动生成标准 UUID 作为槽位 ID 并在结果中返回，玩家无需也不能自行指定 ID；`vehicle set` 将已有槽位移动到当前位置。载具只继承管理员的水平朝向（yaw），俯仰角始终固定为 `0°`，因此低头执行设置指令也不会让载具垂直生成。生成时还会应用槽位的 Y 轴偏移，默认 `+0.2` 格，可用 `set offset` 在 `-64～64` 之间修改。重生秒数范围为 1～3600，省略时默认 `300` 秒（5 分钟）；地图最多配置 16 个槽位。`attacker`/`defender` 用于标记该槽位服务的当前角色，双赛段交换攻守时角色含义随赛段变化；生成位置不会自动移动。
+
+`set health` 可自定义槽位生成载具的最大生命值，范围 `1～1000000`；`default` 清除自定义并恢复实体默认血量。卓越前线载具通过其 `Override` 数据写入 `MaxHealth`，普通 `LivingEntity` 载具则修改 `MAX_HEALTH` 属性。
 
 每个新槽位默认携带 `1` 个 `superbwarfare:creative_ammo_box`，即卓越前线载具可使用无限弹药。`set ammo` 会用一种弹药物品替换整个出生弹药配置；`none` 或 `ammo clear` 会禁用自动装填；`ammo add` 可为同时使用多种弹药的载具追加或更新物品，单项数量范围为 `1～4096`，每个槽位最多 16 项。弹药通过 Forge 实体物品栏能力放入载具自身仓库，错误或未安装的物品 ID 会阻止开赛。
 
 载具能源使用 Forge Energy 兼容层处理，因此卓越前线中表现为燃油或电量的载具都适用。新槽位默认以 `100%` 能源生成，`set energy` 可配置为 `0～100%`；不具有能源能力的实体会忽略此配置。阶段推进和赛段切换不会因为计时而重复生成或清理仍存活的载具。卓越前线载具在一阶段爆炸并进入 `isWreck` 状态的下一个服务端 Tick 会被立即清除，不会继续显示二阶段报废车；此时才开始该槽位的重生计时。停止比赛和返回大厅时会清理全部载具。
+
+无人载具离开其槽位初始生成位置（超过 2 格）持续 5 秒后会自动清除并进入该槽位的重生计时，重新在初始位置刷新；无驾驶员且超出地图 build box（未设置 build box 时仅检查高度）或达到维度最高建筑高度下方 16 格/掉出最低建筑高度的载具同样持续 5 秒后自动清除并进入重生计时。若载具仍在初始位置附近、或重新被玩家驾驶，则重置计时。载具重生间隔沿用槽位的 `respawnSeconds`（新槽位默认 300 秒，即 5 分钟），重置与摧毁共享同一套冷却和 spawn 配置。
+
+### 动态补给
+
+```text
+/sfgame supply push item <阵营> <单份数量> <发布份数> <物品选择器>
+/sfgame supply push elite <阵营> <精英职业ID> <发布份数>
+/sfgame supply remove <阵营> <库存ID>
+/sfgame supply clear <阵营>
+```
+
+`push item` 与 `push elite` 不再接受玩家自填库存 ID，每次发布自动生成标准 UUID，并在成功消息中返回该 ID；`remove` 使用列表显示的库存 UUID。地图配置中的补给预设仅由自动补给触发器使用，不再提供手动 `push preset` 命令。
 
 ### 计分板显示
 
@@ -639,7 +698,9 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 - 双赛段结束后依次比较已攻陷 sector 数、当前 sector 已占点数、达到进度所用时间和剩余票数，完全相同则平局。
 - 阶段整备期间全员无敌，不能通过开火提前解除保护；双赛段轮换先提示实际胜利角色并等待 5 秒，交换名单后再进行固定 30 秒准备与复盘。
 - `mapBlockBreaking` 默认关闭；管理员启用后，实际只能编辑地图 build box 内的白名单方块。突破模式的投票、倒计时和 sector 整备期间仍暂停编辑。规则可在比赛中修改并立即生效。
-- 突破模式默认死亡重生倒计时为 10 秒。倒计时结束后自动打开位置选择，可选择当前 sector 的队伍出生点，或当前由本队占领的点位；安全点位使用 `inside` 坐标，人数并列或敌方正在中立化/夺取时使用 `nearby` 坐标。按钮点击时会再次校验归属，已经失守的点不能重生。
+- 突破模式默认死亡重生倒计时为 10 秒。倒计时结束后自动打开位置选择，可选择当前 sector 的队伍出生点，或当前由本队占领的点位；安全点位使用 `inside` 坐标，人数并列或敌方正在中立化/夺取时使用 `nearby` 坐标。按钮点击时会再次校验归属，已经失守的点不能重生。复活选项使用紧凑矩形卡片：玩家复活左侧显示双层皮肤头像与玩家名，信标复活显示信标图标，点位复活优先读取 `assets/sfgame/textures/gui/respawn/points/breakthrough/<地图ID>/<sectorID>/<点位ID>.png` 作为背景并叠加深色遮罩；纹理缺失时回退到暗色网格缩略图。突破点位 ID 只在 sector 内唯一，因此路径同时包含地图和 sector；为避免大小写敏感 ID 共用资源路径，路径中的大写字母编码为 `-` 加对应小写字母（如 `A` 编码为 `-a`），小写字母、数字和下划线保持不变。
+
+- 每个点位的 `inside` / `nearby` 重生目标按队伍分别保存并可包含多个点、长方形和正方形区域；解析时按当前点位归属队伍和稳定/争夺状态选择对应槽位，随机遍历该槽位全部目标，无效区域自动回退到其他目标。`/sfgame start` 校验缺少 sector、点位或任意攻守队伍的 `inside`/`nearby` 目标时会附上可点击的 `[快速生成]` 文本，点击仅通过 `SUGGEST_COMMAND` 将命令填入聊天栏，不自动执行。
 
 突破模式规则：
 
@@ -652,6 +713,7 @@ maps/domination/default/classes.json # {"parent":"domination/base"}
 /sfgame rule set breakthroughDefender <阵营>
 /sfgame rule set timeLimitSeconds <秒>
 /sfgame rule set sectorTransitionSeconds <秒>
+/sfgame rule set breakthroughVehicleUnmannedClearSeconds <秒>
 /sfgame rule set captureTimeSeconds <秒>
 /sfgame rule set captureUsePlayerDifference <true|false>
 /sfgame rule set captureDifferenceCoefficient <小数>

@@ -19,8 +19,7 @@ public final class ArenaMap {
     private final String id;
     private String displayName;
     private ArenaPosition lobby;
-    private final Map<TeamSide, List<ArenaPosition>> spawns = new EnumMap<>(TeamSide.class);
-    private final Map<TeamSide, List<BoxCaptureRegion>> spawnRegions = new EnumMap<>(TeamSide.class);
+    private final Map<TeamSide, List<SpawnTarget>> spawnTargets = new EnumMap<>(TeamSide.class);
     private DominationMapConfig domination = new DominationMapConfig();
     private BreakthroughMapConfig breakthrough = new BreakthroughMapConfig();
     private CaptureTheFlagMapConfig captureTheFlag = new CaptureTheFlagMapConfig();
@@ -30,10 +29,7 @@ public final class ArenaMap {
     public ArenaMap(String id) {
         this.id = SFGameId.normalize(id);
         this.displayName = this.id;
-        TeamSide.PLAYABLE.forEach(side -> {
-            spawns.put(side, new ArrayList<>());
-            spawnRegions.put(side, new ArrayList<>());
-        });
+        TeamSide.PLAYABLE.forEach(side -> spawnTargets.put(side, new ArrayList<>()));
     }
 
     public String id() { return id; }
@@ -49,46 +45,98 @@ public final class ArenaMap {
     @Nullable public ArenaPosition lobby() { return lobby; }
     public void lobby(ArenaPosition value) { lobby = value; }
     public void clearLobby() { lobby = null; }
-    public List<ArenaPosition> spawns(TeamSide side) { return Collections.unmodifiableList(spawnList(side)); }
-    public void addSpawn(TeamSide side, ArenaPosition value) { spawnList(side).add(value); }
-    public boolean removeSpawn(TeamSide side, int index) {
-        List<ArenaPosition> positions = spawnList(side);
-        if (index < 0 || index >= positions.size()) return false;
-        positions.remove(index);
-        return true;
+
+    /** Complete ordered spawn pool (dots and regions together). */
+    public List<SpawnTarget> spawnTargets(TeamSide side) {
+        return Collections.unmodifiableList(targetList(side));
     }
-    public void clearSpawns(TeamSide side) { spawnList(side).clear(); }
+
+    /** Legacy view containing only dot entries. */
+    public List<ArenaPosition> spawns(TeamSide side) {
+        return targetList(side).stream().filter(SpawnTarget::isDot).map(SpawnTarget::dot).toList();
+    }
+
+    public void addSpawn(TeamSide side, ArenaPosition value) {
+        addSpawnTarget(side, SpawnTarget.dot(value));
+    }
+
+    public boolean removeSpawn(TeamSide side, int index) {
+        List<SpawnTarget> targets = targetList(side);
+        int seen = 0;
+        for (int i = 0; i < targets.size(); i++) {
+            if (!targets.get(i).isDot()) continue;
+            if (seen++ == index) {
+                targets.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void clearSpawns(TeamSide side) {
+        targetList(side).removeIf(SpawnTarget::isDot);
+    }
+
     @Nullable public ArenaPosition randomSpawn(TeamSide side) {
-        List<ArenaPosition> positions = spawnList(side);
+        List<ArenaPosition> positions = spawns(side);
         return positions.isEmpty() ? null : positions.get(ThreadLocalRandom.current().nextInt(positions.size()));
     }
+
+    /** Legacy box-only view; new regions may also be squares and are available via spawnTargets. */
     public List<BoxCaptureRegion> spawnRegions(TeamSide side) {
-        return Collections.unmodifiableList(spawnRegionList(side));
+        return targetList(side).stream().filter(SpawnTarget::isRegion)
+                .map(SpawnTarget::region).filter(BoxCaptureRegion.class::isInstance)
+                .map(BoxCaptureRegion.class::cast).toList();
     }
-    public boolean hasSpawns(TeamSide side) {
-        return !spawnList(side).isEmpty() || !spawnRegionList(side).isEmpty();
+
+    public void addSpawnTarget(TeamSide side, SpawnTarget target) {
+        if (target == null) throw new IllegalArgumentException("Spawn target is required");
+        List<SpawnTarget> targets = targetList(side);
+        SpawnTarget.addBounded(targets, target);
     }
-    public void addSpawnRegion(TeamSide side, BoxCaptureRegion region) {
-        if (region == null) throw new IllegalArgumentException("Spawn region is required");
-        List<BoxCaptureRegion> regions = spawnRegionList(side);
-        if (regions.size() >= MAX_SPAWN_REGIONS) {
-            throw new IllegalArgumentException("A team can have at most " + MAX_SPAWN_REGIONS + " spawn regions");
-        }
-        regions.add(region);
+
+    public void addSpawnRegion(TeamSide side, CaptureRegion region) {
+        addSpawnTarget(side, SpawnTarget.region(region));
     }
-    public boolean removeSpawnRegion(TeamSide side, int index) {
-        List<BoxCaptureRegion> regions = spawnRegionList(side);
-        if (index < 0 || index >= regions.size()) return false;
-        regions.remove(index);
+
+    public boolean removeSpawnTarget(TeamSide side, int index) {
+        List<SpawnTarget> targets = targetList(side);
+        if (index < 0 || index >= targets.size()) return false;
+        targets.remove(index);
         return true;
     }
-    public void clearSpawnRegions(TeamSide side) {
-        spawnRegionList(side).clear();
+
+    public boolean removeSpawnRegion(TeamSide side, int index) {
+        List<SpawnTarget> targets = targetList(side);
+        int seen = 0;
+        for (int i = 0; i < targets.size(); i++) {
+            if (!targets.get(i).isRegion()) continue;
+            if (seen++ == index) {
+                targets.remove(i);
+                return true;
+            }
+        }
+        return false;
     }
-    @Nullable public BoxCaptureRegion randomSpawnRegion(TeamSide side) {
-        List<BoxCaptureRegion> regions = spawnRegionList(side);
+
+    public void clearSpawnTargets(TeamSide side) {
+        targetList(side).clear();
+    }
+
+    public void clearSpawnRegions(TeamSide side) {
+        targetList(side).removeIf(SpawnTarget::isRegion);
+    }
+
+    @Nullable public CaptureRegion randomSpawnRegion(TeamSide side) {
+        List<CaptureRegion> regions = targetList(side).stream().filter(SpawnTarget::isRegion)
+                .map(SpawnTarget::region).toList();
         return regions.isEmpty() ? null : regions.get(ThreadLocalRandom.current().nextInt(regions.size()));
     }
+
+    public boolean hasSpawns(TeamSide side) {
+        return !targetList(side).isEmpty();
+    }
+
     public List<TeamSide> enabledTeams() {
         return TeamSide.PLAYABLE.stream().filter(this::hasSpawns).toList();
     }
@@ -103,7 +151,7 @@ public final class ArenaMap {
                 || !breakthrough.sectors().isEmpty() || !breakthrough.vehicles().isEmpty()
                 || !captureTheFlag.homes().isEmpty() || !captureTheFlag.forwardFlags().isEmpty()
                 || build.region() != null || build.snapshotSaved() || supply.configured()
-                || TeamSide.PLAYABLE.stream().anyMatch(side -> !spawnRegionList(side).isEmpty());
+                || TeamSide.PLAYABLE.stream().anyMatch(side -> !targetList(side).isEmpty());
     }
 
     public CompoundTag save() {
@@ -111,11 +159,11 @@ public final class ArenaMap {
         tag.putString("Id", id);
         if (lobby != null) tag.put("Lobby", lobby.save());
         TeamSide.PLAYABLE.forEach(side -> {
-            tag.put(spawnKey(side), savePositions(spawnList(side)));
-            // Always write the list, even when empty: MapConfigRegistry.saveMap
-            // merges omitted JSON keys, so an absent list would resurrect a
-            // cleared region on the next reload.
-            tag.put(spawnRegionKey(side), saveRegions(spawnRegionList(side)));
+            tag.put(spawnKey(side), SpawnTarget.saveList(targetList(side)));
+            // Always write the legacy region list as empty: MapConfigRegistry
+            // merges omitted JSON keys, and an old non-empty region list would
+            // otherwise be loaded again beside the unified target list.
+            tag.put(spawnRegionKey(side), new ListTag());
         });
         tag.put("Domination", domination.save());
         tag.put("Breakthrough", breakthrough.save());
@@ -129,14 +177,15 @@ public final class ArenaMap {
         ArenaMap map = new ArenaMap(tag.getString("Id"));
         if (tag.contains("Lobby")) map.lobby = ArenaPosition.load(tag.getCompound("Lobby"));
         TeamSide.PLAYABLE.forEach(side -> {
-            loadPositions(tag, spawnKey(side), map.spawnList(side));
-            loadRegions(tag, spawnRegionKey(side), map.spawnRegionList(side));
+            // New unified lists also read old ArenaPosition entries (no Type key).
+            SpawnTarget.loadList(tag, spawnKey(side), map.targetList(side));
+            loadLegacyRegions(tag, spawnRegionKey(side), map.targetList(side));
         });
         // Data version 2 maps stored one spawn per red/blue side.
-        if (map.spawnList(TeamSide.RED).isEmpty() && tag.contains("RedSpawn")) {
+        if (map.spawns(TeamSide.RED).isEmpty() && tag.contains("RedSpawn")) {
             map.addSpawn(TeamSide.RED, ArenaPosition.load(tag.getCompound("RedSpawn")));
         }
-        if (map.spawnList(TeamSide.BLUE).isEmpty() && tag.contains("BlueSpawn")) {
+        if (map.spawns(TeamSide.BLUE).isEmpty() && tag.contains("BlueSpawn")) {
             map.addSpawn(TeamSide.BLUE, ArenaPosition.load(tag.getCompound("BlueSpawn")));
         }
         if (tag.contains("Domination")) map.domination = DominationMapConfig.load(tag.getCompound("Domination"));
@@ -147,16 +196,10 @@ public final class ArenaMap {
         return map;
     }
 
-    private List<ArenaPosition> spawnList(TeamSide side) {
-        List<ArenaPosition> positions = spawns.get(side);
-        if (positions == null) throw new IllegalArgumentException("Not a playable team: " + side);
-        return positions;
-    }
-
-    private List<BoxCaptureRegion> spawnRegionList(TeamSide side) {
-        List<BoxCaptureRegion> regions = spawnRegions.get(side);
-        if (regions == null) throw new IllegalArgumentException("Not a playable team: " + side);
-        return regions;
+    private List<SpawnTarget> targetList(TeamSide side) {
+        List<SpawnTarget> targets = spawnTargets.get(side);
+        if (targets == null) throw new IllegalArgumentException("Not a playable team: " + side);
+        return targets;
     }
 
     private static String spawnKey(TeamSide side) {
@@ -167,33 +210,15 @@ public final class ArenaMap {
         return Character.toUpperCase(side.id().charAt(0)) + side.id().substring(1) + "SpawnRegions";
     }
 
-    private static ListTag saveRegions(List<BoxCaptureRegion> regions) {
-        ListTag list = new ListTag();
-        regions.forEach(region -> list.add(region.save()));
-        return list;
-    }
-
-    private static void loadRegions(CompoundTag tag, String key, List<BoxCaptureRegion> destination) {
+    private static void loadLegacyRegions(CompoundTag tag, String key, List<SpawnTarget> destination) {
         if (!tag.contains(key, Tag.TAG_LIST)) return;
         ListTag list = tag.getList(key, Tag.TAG_COMPOUND);
-        for (int i = 0; i < list.size() && destination.size() < MAX_SPAWN_REGIONS; i++) {
+        for (int i = 0; i < list.size() && destination.size() < SpawnTarget.MAX_TARGETS_PER_POOL; i++) {
             try {
-                destination.add(BoxCaptureRegion.load(list.getCompound(i)));
+                destination.add(SpawnTarget.region(CaptureRegion.load(list.getCompound(i))));
             } catch (IllegalArgumentException ignored) {
                 // Ignore malformed regions instead of making the world unloadable.
             }
         }
-    }
-
-    private static ListTag savePositions(List<ArenaPosition> positions) {
-        ListTag list = new ListTag();
-        positions.forEach(position -> list.add(position.save()));
-        return list;
-    }
-
-    private static void loadPositions(CompoundTag tag, String key, List<ArenaPosition> destination) {
-        if (!tag.contains(key, Tag.TAG_LIST)) return;
-        ListTag list = tag.getList(key, Tag.TAG_COMPOUND);
-        for (int i = 0; i < list.size(); i++) destination.add(ArenaPosition.load(list.getCompound(i)));
     }
 }
